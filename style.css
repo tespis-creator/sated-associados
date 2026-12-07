@@ -109,3 +109,7 @@ a.btn.sec{background:#fff;color:var(--roxo-700);border:1.5px solid var(--roxo-10
 .pixcard .qrpix svg{width:180px;height:180px;display:block}
 .pixcard>div:last-child{flex:1;min-width:240px}
 .pixcard textarea{font-family:ui-monospace,monospace;font-size:12px;resize:none}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:6px}
+.chip{border:1.5px solid var(--roxo-100);background:#fff;color:var(--roxo-700);border-radius:99px;padding:8px 14px;font:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:all .15s}
+.chip:hover{border-color:var(--roxo-500)}
+.chip.on{background:var(--roxo-700);color:#fff;border-color:var(--roxo-700)}

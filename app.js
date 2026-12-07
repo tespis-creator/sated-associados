@@ -106,11 +106,12 @@ function telaSemCadastro() {
 async function telaMinha() {
   if (!S.pessoa) return telaSemCadastro();
   const p = S.pessoa;
-  const [{ data: sit }, { data: drt }, { data: pags }, { data: ped }] = await Promise.all([
+  const [{ data: sit }, { data: drt }, { data: pags }, { data: ped }, { data: interesse }] = await Promise.all([
     sb.from('situacao_associado').select('*').eq('pessoa_id', p.id).maybeSingle(),
     sb.from('drt_numero').select('*').eq('pessoa_id', p.id).order('data_emissao', { ascending: false, nullsFirst: false }),
     sb.from('pagamentos').select('*').eq('pessoa_id', p.id).order('data', { ascending: false }),
     sb.from('pedidos_carteirinha').select('*').eq('pessoa_id', p.id).order('criado_em', { ascending: false }),
+    sb.from('interesse_carteirinha').select('*').eq('pessoa_id', p.id).maybeSingle(),
   ]);
   const ativo = sit?.situacao === 'Em dia';
   render(`
@@ -131,6 +132,9 @@ async function telaMinha() {
      <div style="text-align:center;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn ok" id="pdf">Baixar PDF</button>${C.carteirinhaFisica ? '<button class="btn sec" id="pedir">Pedir carteirinha física</button>' : ''}</div>` : ''}
   <div id="rped"></div>
   ${ped?.length ? `<p class="suave">Pedidos de carteirinha: ${ped.map((x) => `${esc(x.tipo)} · ${esc(x.status)} · ${dataBR(x.criado_em)}`).join('; ')}</p>` : ''}
+
+  <h2>Carteirinha física com foto</h2>
+  <div class="cartao" id="interesse">${interesseHTML(interesse)}</div>
 
   <h2>Pagar</h2>
   <div class="produtos">${[...PRODUTOS].sort((a, b) => b.para.includes(sit?.situacao || 'Nunca associado') - a.para.includes(sit?.situacao || 'Nunca associado')).map((x) => `<div class="produto${x.para.includes(sit?.situacao || 'Nunca associado') ? ' indicado' : ''}">
@@ -179,6 +183,7 @@ async function telaMinha() {
     const { error } = await sb.from('pedidos_carteirinha').insert({ pessoa_id: p.id, tipo: 'física' });
     document.getElementById('rped').innerHTML = error ? erro(error) : msg('ok', 'Pedido registrado. A secretaria avisa quando estiver pronta.');
   };
+  ligarInteresse(p);
   document.querySelectorAll('button.pix').forEach((b) => { b.onclick = () => {
     const x = PRODUTOS.find((y) => y.id === b.dataset.p);
     const code = pixPayload(C.pixChave, x.valor, p.id);
@@ -281,6 +286,47 @@ async function baixarPDF(p, sit, drt) {
   doc.setTextColor(90); doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
   doc.text(['Carteirinha de associado(a) do SATED/PR · tamanho real para impressão.', 'Recorte nas marcas. A situação vale no momento em que o QR code for lido.', `Gerado em ${dataBR(hoje())}.`], 105, y + H + 16, { align: 'center' });
   doc.save(`carteirinha-sated-${(drt?.numero || p.id)}.pdf`);
+}
+
+// ---------- interesse na carteirinha física (pesquisa de demanda) ----------
+const OPC_PRECO = ['só grátis', 'até R$ 30', 'até R$ 50', 'mais de R$ 50'];
+function interesseHTML(i) {
+  const chip = (campo, v, rot) => `<button type="button" class="chip${i && i[campo] === v ? ' on' : ''}" data-c="${campo}" data-v="${esc(String(v))}">${esc(rot)}</button>`;
+  if (!i) return `<p>O SATED/PR tem o projeto de voltar a emitir a <b>carteirinha física em PVC, com foto</b>, além da digital. Antes, queremos saber quantas pessoas têm interesse.</p>
+    <button class="btn ok" id="querocart">Tenho interesse</button>
+    <p class="suave">Não é compra nem compromisso: só entra na lista de interessados.</p>`;
+  return `${msg('ok', 'Você está na lista de interesse da carteirinha física. Obrigado!')}
+    <p style="margin-bottom:6px">Se quiser, ajude com mais duas respostas (opcional):</p>
+    <label>Quanto você pagaria pela carteirinha física?</label>
+    <div class="chips">${OPC_PRECO.map((v) => chip('quanto_pagaria', v, v)).join('')}</div>
+    <label>Você assinaria a mensalidade ou a anuidade automática para receber a carteirinha sem custo?</label>
+    <div class="chips">${chip('topa_anuidade', true, 'Sim')}${chip('topa_anuidade', false, 'Não')}</div>
+    <p class="suave" style="margin-top:14px"><a href="#" id="saircart">Sair da lista de interesse</a></p>`;
+}
+function ligarInteresse(p) {
+  const box = document.getElementById('interesse');
+  if (!box) return;
+  const redesenhar = (i) => { box.innerHTML = interesseHTML(i); ligarInteresse(p); };
+  const b = document.getElementById('querocart');
+  if (b) b.onclick = async () => {
+    b.disabled = true;
+    const { data, error } = await sb.from('interesse_carteirinha').upsert({ pessoa_id: p.id }).select().maybeSingle();
+    if (error) { box.insertAdjacentHTML('beforeend', erro(error)); b.disabled = false; return; }
+    redesenhar(data || { pessoa_id: p.id });
+  };
+  box.querySelectorAll('.chip').forEach((c) => { c.onclick = async () => {
+    const campo = c.dataset.c, v = campo === 'topa_anuidade' ? c.dataset.v === 'true' : c.dataset.v;
+    const { data, error } = await sb.from('interesse_carteirinha').update({ [campo]: v, atualizado_em: new Date().toISOString() }).eq('pessoa_id', p.id).select().maybeSingle();
+    if (error) return box.insertAdjacentHTML('beforeend', erro(error));
+    redesenhar(data);
+  }; });
+  const s = document.getElementById('saircart');
+  if (s) s.onclick = async (e) => {
+    e.preventDefault();
+    const { error } = await sb.from('interesse_carteirinha').delete().eq('pessoa_id', p.id);
+    if (error) return box.insertAdjacentHTML('beforeend', erro(error));
+    redesenhar(null);
+  };
 }
 
 async function telaVerificar(token, drtId) {
@@ -423,9 +469,15 @@ async function telaDiretoria() {
   if (error) return render(erro(error));
   const cont = data.reduce((a, r) => ((a[r.situacao] = (a[r.situacao] || 0) + 1), a), {});
   const ass = data.filter((r) => ['Em dia', 'Inadimplente'].includes(r.situacao));
+  const { data: intc } = await sb.from('interesse_carteirinha').select('quanto_pagaria, topa_anuidade');
+  const ic = (f) => (intc || []).filter(f).length;
   render(`<h1>Lista da diretoria</h1>
   <div class="cartao"><div class="linha">${['Em dia', 'Inadimplente', 'Inativo', 'Nunca associado'].map((s) => `<div>${selo(s)}<div style="font-size:22px;font-weight:700">${(cont[s] || 0).toLocaleString('pt-BR')}</div></div>`).join('')}</div>
   <p class="suave">Situação em ${dataBR(data[0]?.data_referencia)}. Sem CPF e sem contatos.</p></div>
+  <h2>Interesse na carteirinha física (${(intc || []).length})</h2>
+  <div class="cartao"><div class="linha">${OPC_PRECO.map((v) => `<div><div class="suave">Pagaria ${esc(v)}</div><div style="font-size:22px;font-weight:700">${ic((x) => x.quanto_pagaria === v)}</div></div>`).join('')}
+    <div><div class="suave">Assinaria a automática</div><div style="font-size:22px;font-weight:700">${ic((x) => x.topa_anuidade === true)}</div></div></div>
+  <p class="suave">Pesquisa de demanda feita pelo site. As duas perguntas são opcionais.</p></div>
   <h2>Associados em dia e inadimplentes (${ass.length})</h2>
   <div class="cartao"><table><thead><tr><th>Nome</th><th>Nome artístico</th><th>Situação</th><th>Válido até</th></tr></thead><tbody>
   ${ass.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map((r) => `<tr><td>${esc(r.nome)}</td><td>${esc(r.nome_artistico || '')}</td><td>${selo(r.situacao)}</td><td>${dataBR(r.valido_ate)}</td></tr>`).join('')}
