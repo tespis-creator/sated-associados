@@ -1,0 +1,351 @@
+/* SATED/PR · Associados — app estático sobre Supabase (RLS faz a proteção). */
+const C = window.SATED_CONFIG;
+const sb = supabase.createClient(C.url, C.key, { auth: { flowType: 'pkce', detectSessionInUrl: true } });
+const $app = document.getElementById('app');
+const $nav = document.getElementById('nav');
+if (C.emTeste) document.getElementById('aviso-teste').hidden = false;
+
+const S = { user: null, papel: null, pessoa: null };
+
+// ---------- utilidades ----------
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const dataBR = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '—');
+const moeda = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+const selo = (s) => `<span class="selo s-${esc(String(s || '').replace(/ /g, '-'))}">${esc(s || '—')}</span>`;
+const msg = (tipo, t) => `<div class="msg ${tipo}">${esc(t)}</div>`;
+const hoje = () => new Date().toISOString().slice(0, 10);
+const ehEquipe = () => ['admin', 'secretaria', 'tesouraria', 'diretoria'].includes(S.papel);
+const podeVerTodos = () => ['admin', 'secretaria', 'tesouraria'].includes(S.papel);
+const ehTesouraria = () => ['admin', 'tesouraria'].includes(S.papel);
+function render(html) { $app.innerHTML = html; }
+function erro(e) { console.error(e); return msg('erro', 'Algo deu errado: ' + (e?.message || e)); }
+
+function montarNav() {
+  const l = [];
+  if (S.user) {
+    if (S.pessoa) l.push('<a href="#/minha">Minha associação</a>');
+    if (podeVerTodos()) l.push('<a href="#/equipe">Pessoas</a>');
+    if (ehTesouraria()) l.push('<a href="#/pagamentos">Pagamentos</a>');
+    if (ehEquipe()) l.push('<a href="#/diretoria">Lista da diretoria</a>');
+    l.push('<button id="sair">Sair</button>');
+  }
+  $nav.innerHTML = l.join('');
+  const b = document.getElementById('sair');
+  if (b) b.onclick = async () => { await sb.auth.signOut(); location.hash = '#/'; location.reload(); };
+}
+
+async function carregarSessao() {
+  const { data } = await sb.auth.getSession();
+  S.user = data.session?.user || null;
+  S.papel = null; S.pessoa = null;
+  if (!S.user) return;
+  await sb.rpc('vincular_minha_conta').then(({ data }) => { S.vinculo = data; });
+  const [{ data: papel }, { data: pes }] = await Promise.all([
+    sb.rpc('meu_papel'),
+    sb.from('pessoas').select('*').eq('user_id', S.user.id).maybeSingle(),
+  ]);
+  S.papel = papel; S.pessoa = pes;
+}
+
+// ---------- telas ----------
+function telaLogin() {
+  render(`
+  <div class="cartao" style="max-width:460px;margin:0 auto">
+    <h1>Entrar</h1>
+    <p class="suave">Digite o e-mail cadastrado no SATED. Enviaremos um link de acesso, sem senha.</p>
+    <form id="f"><label for="em">E-mail</label><input id="em" type="email" required autocomplete="email">
+    <button class="btn" type="submit">Enviar link de acesso</button></form>
+    <div id="r"></div>
+  </div>`);
+  document.getElementById('f').onsubmit = async (e) => {
+    e.preventDefault();
+    const email = document.getElementById('em').value.trim();
+    const btn = e.target.querySelector('button'); btn.disabled = true;
+    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+    btn.disabled = false;
+    document.getElementById('r').innerHTML = error ? erro(error) : msg('ok', 'Pronto! Abra seu e-mail e clique no link para entrar.');
+  };
+}
+
+function telaSemCadastro() {
+  const t = {
+    nao_encontrado: 'Não encontramos um cadastro com este e-mail.',
+    mais_de_um: 'Este e-mail aparece em mais de um cadastro.',
+    ocupado: 'O cadastro com este e-mail já está ligado a outro acesso.',
+  }[S.vinculo] || 'Seu acesso ainda não está ligado a um cadastro.';
+  render(`<div class="cartao"><h1>Quase lá</h1>${msg('info', t)}
+    <p>Fale com a secretaria do SATED/PR para conferir seu cadastro. Informe o e-mail <b>${esc(S.user.email)}</b>.</p></div>`);
+}
+
+async function telaMinha() {
+  if (!S.pessoa) return telaSemCadastro();
+  const p = S.pessoa;
+  const [{ data: sit }, { data: drt }, { data: pags }, { data: ped }] = await Promise.all([
+    sb.from('situacao_associado').select('*').eq('pessoa_id', p.id).maybeSingle(),
+    sb.from('drt').select('*').eq('pessoa_id', p.id).order('validado', { ascending: false }),
+    sb.from('pagamentos').select('*').eq('pessoa_id', p.id).order('data', { ascending: false }),
+    sb.from('pedidos_carteirinha').select('*').eq('pessoa_id', p.id).order('criado_em', { ascending: false }),
+  ]);
+  const ativo = sit?.situacao === 'Em dia';
+  render(`
+  <h1>Olá, ${esc(p.nome_social || p.nome_artistico || p.nome)}</h1>
+  <div class="cartao"><div class="linha">
+    <div><div class="suave">Situação</div>${selo(sit?.situacao)}</div>
+    <div><div class="suave">Válido até</div><b>${dataBR(sit?.valido_ate)}</b></div>
+    <div><div class="suave">DRT</div><b>${esc(drt?.[0]?.numero || '—')}</b></div>
+  </div>
+  ${sit?.situacao === 'Inadimplente' ? msg('info', 'Sua associação venceu há menos de 90 dias. Para voltar a ficar em dia, basta pagar a mensalidade.') : ''}
+  ${sit?.situacao === 'Inativo' ? msg('info', 'Sua associação venceu há mais de 90 dias. Para voltar, é preciso pagar a reassociação e a mensalidade ou anuidade.') : ''}
+  </div>
+  <h2>Carteirinha digital</h2>
+  ${ativo ? carteirinhaHTML(p, sit, drt?.[0]) : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia.')}
+  ${ativo ? `<p class="suave" style="text-align:center">Quem ler o QR code vê só seu nome, DRT e situação.</p>
+     <div style="text-align:center"><button class="btn sec" id="pedir">Pedir carteirinha física</button></div>` : ''}
+  <div id="rped"></div>
+  ${ped?.length ? `<p class="suave">Pedidos de carteirinha: ${ped.map((x) => `${esc(x.tipo)} · ${esc(x.status)} · ${dataBR(x.criado_em)}`).join('; ')}</p>` : ''}
+
+  <h2>Enviar comprovante de pagamento</h2>
+  <div class="cartao"><form id="fc">
+    <div class="linha">
+      <div><label>Tipo</label><select id="ct"><option>Mensalidade</option><option>Anuidade</option><option>Reassociação</option></select></div>
+      <div><label>Data do pagamento</label><input id="cd" type="date" required max="${hoje()}"></div>
+      <div><label>Valor (R$)</label><input id="cv" type="number" step="0.01" min="0" required></div>
+    </div>
+    <label>Comprovante (imagem ou PDF)</label><input id="cf" type="file" accept="image/*,application/pdf" required>
+    <button class="btn" type="submit">Enviar</button>
+    <p class="suave">A tesouraria confere e confirma. Até lá, o pagamento aparece como "aguardando".</p>
+  </form><div id="rc"></div></div>
+
+  <h2>Meus pagamentos</h2>
+  <div class="cartao">${tabelaPagamentos(pags, false)}</div>
+
+  <h2>Meus dados</h2>
+  <div class="cartao"><div class="linha">
+    <div><div class="suave">Nome</div>${esc(p.nome)}</div><div><div class="suave">Nome artístico</div>${esc(p.nome_artistico || '—')}</div>
+  </div><div class="linha" style="margin-top:10px">
+    <div><div class="suave">E-mail</div>${esc(p.email || '—')}</div><div><div class="suave">Celular</div>${esc(p.celular || '—')}</div>
+    <div><div class="suave">Cidade</div>${esc([p.cidade, p.uf].filter(Boolean).join('/') || '—')}</div>
+  </div><p class="suave">Para corrigir algum dado, fale com a secretaria.</p></div>`);
+
+  const bp = document.getElementById('pedir');
+  if (bp) bp.onclick = async () => {
+    bp.disabled = true;
+    const { error } = await sb.from('pedidos_carteirinha').insert({ pessoa_id: p.id, tipo: 'física' });
+    document.getElementById('rped').innerHTML = error ? erro(error) : msg('ok', 'Pedido registrado. A secretaria avisa quando estiver pronta.');
+  };
+  document.getElementById('fc').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button'); btn.disabled = true;
+    const out = document.getElementById('rc');
+    try {
+      const f = document.getElementById('cf').files[0];
+      if (f.size > 8 * 1024 * 1024) throw new Error('arquivo maior que 8 MB');
+      const ext = (f.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const path = `${p.id}/${Date.now()}.${ext}`;
+      const up = await sb.storage.from('comprovantes').upload(path, f, { contentType: f.type });
+      if (up.error) throw up.error;
+      const { error } = await sb.from('pagamentos').insert({
+        pessoa_id: p.id, data: document.getElementById('cd').value, valor: document.getElementById('cv').value,
+        tipo: document.getElementById('ct').value, qtd: 1, status: 'aguardando', comprovante_path: path, fonte: 'App (associado)',
+      });
+      if (error) throw error;
+      out.innerHTML = msg('ok', 'Comprovante enviado. A tesouraria vai conferir.');
+      e.target.reset();
+    } catch (err) { out.innerHTML = erro(err); }
+    btn.disabled = false;
+  };
+}
+
+function carteirinhaHTML(p, sit, drt) {
+  const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}`;
+  const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
+  return `<div class="carteirinha">
+    <div class="topo">SATED/PR<small>Carteira de associado(a)</small></div>
+    <div class="corpo"><div class="dados">
+      <div class="nome">${esc(p.nome_artistico || p.nome)}</div>
+      ${p.nome_artistico ? `<div class="suave">${esc(p.nome_social || p.nome)}</div>` : ''}
+      <div style="margin-top:8px">DRT <b>${esc(drt?.numero || '—')}</b></div>
+      <div>${selo(sit.situacao)} até <b>${dataBR(sit.valido_ate)}</b></div>
+    </div><div class="qr">${qr.createSvgTag({ cellSize: 3, margin: 0, scalable: true })}</div></div>
+    <div class="rodape">Matrícula ${esc(p.id)} · confira a validade pelo QR code</div></div>`;
+}
+
+async function telaVerificar(token) {
+  render('<p class="carregando">Conferindo…</p>');
+  const ok = /^[0-9a-f-]{36}$/i.test(token);
+  const { data, error } = ok ? await sb.rpc('verificar_carteirinha', { t: token }) : { data: [] };
+  if (error) return render(erro(error));
+  const r = data?.[0];
+  if (!r) return render(`<div class="cartao">${msg('erro', 'Carteirinha não encontrada.')}</div>`);
+  render(`<div class="cartao" style="max-width:460px;margin:0 auto;text-align:center">
+    <div class="suave">Verificação de carteirinha · SATED/PR</div>
+    <h1 style="margin-top:8px">${esc(r.nome_artistico || r.nome)}</h1>
+    ${r.nome_artistico ? `<div class="suave">${esc(r.nome)}</div>` : ''}
+    <p>DRT <b>${esc(r.drt || '—')}</b></p>
+    <p style="font-size:20px">${selo(r.situacao)}</p>
+    <p class="suave">Válido até ${dataBR(r.valido_ate)} · consultado em ${dataBR(r.data_referencia)}</p></div>`);
+}
+
+function tabelaPagamentos(pags, comPessoa) {
+  if (!pags?.length) return '<p class="suave">Nenhum pagamento registrado.</p>';
+  return `<table><thead><tr>${comPessoa ? '<th>Pessoa</th>' : ''}<th>Data</th><th>Tipo</th><th>Valor</th><th>Situação</th><th>Fonte</th></tr></thead><tbody>
+  ${pags.map((g) => `<tr>${comPessoa ? `<td>${esc(g.pessoas?.nome || g.pessoa_id)}</td>` : ''}<td>${dataBR(g.data)}</td><td>${esc(g.tipo)}${g.qtd > 1 ? ' ×' + g.qtd : ''}</td>
+    <td>${moeda(g.valor)}</td><td>${esc(g.status)}</td><td class="suave">${esc(g.fonte || '')}</td></tr>`).join('')}</tbody></table>`;
+}
+
+// ---------- equipe ----------
+async function telaEquipe() {
+  if (!podeVerTodos()) return render(msg('erro', 'Acesso restrito à secretaria e à tesouraria.'));
+  render(`<h1>Pessoas</h1>
+  <div class="cartao"><form id="fb" class="linha">
+    <div style="flex:3"><label>Buscar por nome, nome artístico, CPF, e-mail ou matrícula</label><input id="q" autofocus></div>
+    <div style="flex:0 0 auto;align-self:flex-end"><button class="btn" type="submit">Buscar</button></div></form></div>
+  <div id="res"></div>`);
+  document.getElementById('fb').onsubmit = async (e) => {
+    e.preventDefault();
+    const q = document.getElementById('q').value.trim().replace(/[%,()]/g, ' ');
+    if (q.length < 3) return;
+    const dig = q.replace(/\D/g, '');
+    let qry = sb.from('pessoas').select('id,nome,nome_artistico,cpf,email,cidade,falecido').limit(50).order('nome');
+    if (/^P\d+$/i.test(q)) qry = qry.eq('id', q.toUpperCase());
+    else if (dig.length >= 6 && dig.length === q.replace(/[.\-\s]/g, '').length) qry = qry.ilike('cpf', `%${dig.slice(0, 3)}%`);
+    else qry = qry.or(`nome.ilike.%${q}%,nome_artistico.ilike.%${q}%,email.ilike.%${q}%`);
+    const { data, error } = await qry;
+    const el = document.getElementById('res');
+    if (error) return (el.innerHTML = erro(error));
+    let rows = data;
+    if (dig.length >= 6 && !/^P\d+$/i.test(q)) rows = rows.filter((r) => (r.cpf || '').replace(/\D/g, '').includes(dig));
+    el.innerHTML = rows.length ? `<div class="cartao"><table><thead><tr><th>Matrícula</th><th>Nome</th><th>CPF</th><th>Cidade</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr class="clicavel" data-id="${esc(r.id)}"><td>${esc(r.id)}</td><td>${esc(r.nome)}${r.nome_artistico ? ` <span class="suave">(${esc(r.nome_artistico)})</span>` : ''}${r.falecido ? ' ' + selo('Falecido') : ''}</td>
+      <td>${esc(r.cpf || '—')}</td><td>${esc(r.cidade || '')}</td></tr>`).join('')}</tbody></table></div>` : msg('info', 'Ninguém encontrado.');
+    el.querySelectorAll('tr.clicavel').forEach((tr) => (tr.onclick = () => (location.hash = '#/pessoa/' + tr.dataset.id)));
+  };
+}
+
+async function telaPessoa(id) {
+  if (!podeVerTodos()) return render(msg('erro', 'Acesso restrito.'));
+  const [{ data: p }, { data: sit }, { data: drt }, { data: pags }, { data: isen }, { data: herd }] = await Promise.all([
+    sb.from('pessoas').select('*').eq('id', id).maybeSingle(),
+    sb.from('situacao_associado').select('*').eq('pessoa_id', id).maybeSingle(),
+    sb.from('drt').select('*').eq('pessoa_id', id),
+    sb.from('pagamentos').select('*').eq('pessoa_id', id).order('data', { ascending: false }),
+    sb.from('isencoes').select('*').eq('pessoa_id', id),
+    sb.from('validade_herdada').select('*').eq('pessoa_id', id),
+  ]);
+  if (!p) return render(msg('erro', 'Pessoa não encontrada.'));
+  render(`<p><a href="#/equipe">← voltar à busca</a></p>
+  <h1>${esc(p.nome)} <span class="suave">${esc(p.id)}</span></h1>
+  <div class="cartao"><div class="linha">
+    <div><div class="suave">Situação</div>${selo(sit?.situacao)}${sit?.isento ? ' <span class="suave">isento</span>' : ''}</div>
+    <div><div class="suave">Válido até</div><b>${dataBR(sit?.valido_ate)}</b></div>
+    <div><div class="suave">Login ligado</div>${p.user_id ? 'Sim' : 'Não'}</div></div></div>
+  <div class="cartao"><div class="linha">
+    <div><div class="suave">Nome artístico</div>${esc(p.nome_artistico || '—')}</div><div><div class="suave">Nome social</div>${esc(p.nome_social || '—')}</div>
+    <div><div class="suave">CPF</div>${esc(p.cpf || '—')}</div></div>
+    <div class="linha" style="margin-top:10px"><div><div class="suave">E-mail</div>${esc(p.email || '—')}${p.email_alternativo ? '<br>' + esc(p.email_alternativo) : ''}</div>
+    <div><div class="suave">Celular</div>${esc(p.celular || '—')}</div><div><div class="suave">Cidade</div>${esc([p.cidade, p.uf].filter(Boolean).join('/') || '—')}</div></div>
+    ${p.alertas ? msg('info', 'Alertas: ' + p.alertas) : ''}
+    <p class="suave">Origem: ${esc(p.ids_origem || '—')} · categoria de origem: ${esc(p.categoria_origem || '—')}${p.isencao_historica ? ' · isenção histórica: ' + esc(p.isencao_historica) : ''}</p></div>
+  <h2>DRT</h2><div class="cartao">${drt?.length ? `<table><tr><th>Número</th><th>Funções</th><th>Emissão</th><th>Fonte</th></tr>${drt.map((d) => `<tr><td>${esc(d.numero || '—')}${d.validado ? '' : ' <span class="suave">(validar)</span>'}</td><td>${esc(d.funcoes || '')}</td><td>${dataBR(d.data_emissao)}</td><td class="suave">${esc(d.fonte || '')}</td></tr>`).join('')}</table>` : '<p class="suave">Sem DRT.</p>'}</div>
+  <h2>Isenções e validades herdadas</h2><div class="cartao">
+    ${isen?.length ? isen.map((i) => `<div>Isenção <b>${esc(i.tipo)}</b> até ${dataBR(i.valida_ate)} <span class="suave">${esc(i.observacao || '')}</span></div>`).join('') : ''}
+    ${herd?.length ? herd.map((h) => `<div>Validade herdada até ${dataBR(h.valida_ate)} <span class="suave">${esc(h.fonte || '')}</span></div>`).join('') : ''}
+    ${!isen?.length && !herd?.length ? '<p class="suave">Nenhuma.</p>' : ''}</div>
+  <h2>Pagamentos</h2><div class="cartao">${tabelaPagamentos(pags, false)}</div>
+  ${ehTesouraria() ? `<h2>Registrar pagamento</h2><div class="cartao"><form id="fp">
+    <div class="linha"><div><label>Tipo</label><select id="pt"><option>Mensalidade</option><option>Anuidade</option><option>Reassociação</option></select></div>
+    <div><label>Quantidade</label><input id="pq" type="number" min="1" value="1"></div>
+    <div><label>Data</label><input id="pd" type="date" required max="${hoje()}"></div>
+    <div><label>Valor (R$)</label><input id="pv" type="number" step="0.01" min="0" required></div></div>
+    <div class="linha"><div><label>Nº do lançamento (tesouraria)</label><input id="pl"></div><div><label>Fonte</label><input id="pf" value="Tesouraria (app)"></div></div>
+    <label>Observação</label><input id="po">
+    <button class="btn" type="submit">Registrar como confirmado</button></form><div id="rp"></div></div>` : ''}`);
+  const fp = document.getElementById('fp');
+  if (fp) fp.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = fp.querySelector('button'); btn.disabled = true;
+    const { error } = await sb.from('pagamentos').insert({
+      pessoa_id: id, tipo: v('pt'), qtd: +v('pq') || 1, data: v('pd'), valor: v('pv'), lc: v('pl') || null, fonte: v('pf') || null,
+      observacao: v('po') || null, status: 'confirmado', confirmado_em: new Date().toISOString(), confirmado_por: S.user.id,
+    });
+    if (error) { document.getElementById('rp').innerHTML = erro(error); btn.disabled = false; return; }
+    telaPessoa(id);
+  };
+}
+const v = (id) => document.getElementById(id).value.trim();
+
+async function telaPagamentos() {
+  if (!ehTesouraria()) return render(msg('erro', 'Acesso restrito à tesouraria.'));
+  const { data, error } = await sb.from('pagamentos').select('*, pessoas(nome)').eq('status', 'aguardando').order('criado_em');
+  if (error) return render(erro(error));
+  render(`<h1>Comprovantes aguardando conferência</h1>
+  ${data.length ? data.map((g) => `<div class="cartao" data-id="${g.id}">
+    <div class="linha"><div><b><a href="#/pessoa/${esc(g.pessoa_id)}">${esc(g.pessoas?.nome || g.pessoa_id)}</a></b><div class="suave">enviado em ${dataBR(g.criado_em)}</div></div>
+    <div>${esc(g.tipo)} · ${moeda(g.valor)}<div class="suave">pago em ${dataBR(g.data)}</div></div>
+    <div>${g.comprovante_path ? `<button class="btn sec ver" data-path="${esc(g.comprovante_path)}">Ver comprovante</button>` : '<span class="suave">sem arquivo</span>'}</div></div>
+    <div class="linha"><div><label>Nº do lançamento (tesouraria)</label><input class="lc" value="${esc(g.lc || '')}"></div></div>
+    <button class="btn ok">Confirmar</button> <button class="btn sec no">Recusar</button><div class="r"></div></div>`).join('') : msg('info', 'Nenhum comprovante aguardando.')}`);
+  $app.querySelectorAll('button.ver').forEach((b) => (b.onclick = async () => {
+    const { data, error } = await sb.storage.from('comprovantes').createSignedUrl(b.dataset.path, 300);
+    if (error) return alert(error.message);
+    window.open(data.signedUrl, '_blank', 'noopener');
+  }));
+  $app.querySelectorAll('.cartao[data-id]').forEach((c) => {
+    const id = c.dataset.id;
+    const atualizar = async (status) => {
+      const upd = { status, lc: c.querySelector('.lc').value.trim() || null };
+      if (status === 'confirmado') Object.assign(upd, { confirmado_em: new Date().toISOString(), confirmado_por: S.user.id });
+      const { error } = await sb.from('pagamentos').update(upd).eq('id', id);
+      c.querySelector('.r').innerHTML = error ? erro(error) : msg('ok', status === 'confirmado' ? 'Confirmado.' : 'Recusado.');
+      if (!error) c.querySelectorAll('button.ok,button.no').forEach((b) => (b.disabled = true));
+    };
+    c.querySelector('button.ok').onclick = () => atualizar('confirmado');
+    c.querySelector('button.no').onclick = () => atualizar('recusado');
+  });
+}
+
+async function telaDiretoria() {
+  if (!ehEquipe()) return render(msg('erro', 'Acesso restrito à equipe.'));
+  const { data, error } = await sb.rpc('lista_diretoria');
+  if (error) return render(erro(error));
+  const cont = data.reduce((a, r) => ((a[r.situacao] = (a[r.situacao] || 0) + 1), a), {});
+  const ass = data.filter((r) => ['Em dia', 'Inadimplente'].includes(r.situacao));
+  render(`<h1>Lista da diretoria</h1>
+  <div class="cartao"><div class="linha">${['Em dia', 'Inadimplente', 'Inativo', 'Nunca associado'].map((s) => `<div>${selo(s)}<div style="font-size:22px;font-weight:700">${(cont[s] || 0).toLocaleString('pt-BR')}</div></div>`).join('')}</div>
+  <p class="suave">Situação em ${dataBR(data[0]?.data_referencia)}. Sem CPF e sem contatos.</p></div>
+  <h2>Associados em dia e inadimplentes (${ass.length})</h2>
+  <div class="cartao"><table><thead><tr><th>Nome</th><th>Nome artístico</th><th>Situação</th><th>Válido até</th></tr></thead><tbody>
+  ${ass.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map((r) => `<tr><td>${esc(r.nome)}</td><td>${esc(r.nome_artistico || '')}</td><td>${selo(r.situacao)}</td><td>${dataBR(r.valido_ate)}</td></tr>`).join('')}
+  </tbody></table></div>`);
+}
+
+// ---------- roteador ----------
+async function rotear() {
+  let h = location.hash.replace(/^#/, '') || '/';
+  if (/access_token|error_description/.test(h)) h = '/';
+  const m = h.match(/^\/v\/(.+)$/);
+  if (m) { montarNav(); return telaVerificar(decodeURIComponent(m[1])); }
+  if (!S.user) { montarNav(); return telaLogin(); }
+  montarNav();
+  render('<p class="carregando">Carregando…</p>');
+  try {
+    if (h === '/' || h === '') {
+      if (S.pessoa) return telaMinha();
+      if (podeVerTodos()) return telaEquipe();
+      if (ehEquipe()) return telaDiretoria();
+      return telaSemCadastro();
+    }
+    if (h === '/minha') return telaMinha();
+    if (h === '/equipe') return telaEquipe();
+    if (h.startsWith('/pessoa/')) return telaPessoa(decodeURIComponent(h.slice(8)));
+    if (h === '/pagamentos') return telaPagamentos();
+    if (h === '/diretoria') return telaDiretoria();
+    render(msg('erro', 'Página não encontrada.'));
+  } catch (e) { render(erro(e)); }
+}
+
+window.addEventListener('hashchange', rotear);
+sb.auth.onAuthStateChange(async (ev) => {
+  if (ev === 'SIGNED_IN' || ev === 'SIGNED_OUT') { await carregarSessao(); rotear(); }
+});
+(async () => { await carregarSessao(); rotear(); })();
