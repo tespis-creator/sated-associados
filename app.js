@@ -109,7 +109,7 @@ async function telaMinha() {
      <select id="seldrt" style="max-width:420px">${drt.map((d, i) => `<option value="${i}">${esc(d.numero || 'sem número')} · ${esc(d.tipo || '')} · ${esc((d.funcoes || '').slice(0, 50))}</option>`).join('')}</select></div>` : ''}
   <div id="cart">${ativo ? carteirinhaHTML(p, sit, drt?.[0]) : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia.')}</div>
   ${ativo ? `<p class="suave" style="text-align:center">Quem ler o QR code vê só seu nome, o DRT mostrado, as funções e a situação.</p>
-     <div style="text-align:center"><button class="btn sec" id="pedir">Pedir carteirinha física</button></div>` : ''}
+     <div style="text-align:center;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn ok" id="pdf">Baixar PDF</button><button class="btn sec" id="pedir">Pedir carteirinha física</button></div>` : ''}
   <div id="rped"></div>
   ${ped?.length ? `<p class="suave">Pedidos de carteirinha: ${ped.map((x) => `${esc(x.tipo)} · ${esc(x.status)} · ${dataBR(x.criado_em)}`).join('; ')}</p>` : ''}
 
@@ -138,6 +138,12 @@ async function telaMinha() {
 
   const sel = document.getElementById('seldrt');
   if (sel) sel.onchange = () => { document.getElementById('cart').innerHTML = carteirinhaHTML(p, sit, drt[+sel.value]); };
+  const bpdf = document.getElementById('pdf');
+  if (bpdf) bpdf.onclick = async () => {
+    bpdf.disabled = true;
+    try { await baixarPDF(p, sit, drt?.[sel ? +sel.value : 0]); } catch (e) { document.getElementById('rped').innerHTML = erro(e); }
+    bpdf.disabled = false;
+  };
   const bp = document.getElementById('pedir');
   if (bp) bp.onclick = async () => {
     bp.disabled = true;
@@ -180,6 +186,57 @@ function carteirinhaHTML(p, sit, drt) {
       <div>${selo(sit.situacao)} até <b>${dataBR(sit.valido_ate)}</b></div>
     </div><div class="qr">${qr.createSvgTag({ cellSize: 3, margin: 0, scalable: true })}</div></div>
     <div class="rodape">Matrícula ${esc(p.id)} · confira a validade pelo QR code</div></div>`;
+}
+
+// ---------- PDF da carteirinha (desenho vetorial, tamanho real 85,6 × 54 mm numa folha A4) ----------
+function carregarScript(src) {
+  return new Promise((ok, falha) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => falha(new Error('Não foi possível carregar o gerador de PDF.')); document.head.appendChild(s); });
+}
+async function baixarPDF(p, sit, drt) {
+  if (!window.jspdf) await carregarScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js');
+  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+  const W = 85.6, H = 54, x = (210 - W) / 2, y = 30, R = 3.5;
+  const ROXO = [79, 29, 135], ROXO_ESC = [42, 15, 74], AMARELO = [255, 200, 30], AMARELO_CLARO = [255, 212, 71];
+  // linhas de corte
+  doc.setDrawColor(190); doc.setLineDashPattern([1.2, 1.2], 0); doc.setLineWidth(0.2);
+  doc.line(x - 8, y, x - 2, y); doc.line(x + W + 2, y, x + W + 8, y); doc.line(x - 8, y + H, x - 2, y + H); doc.line(x + W + 2, y + H, x + W + 8, y + H);
+  doc.line(x, y - 8, x, y - 2); doc.line(x + W, y - 8, x + W, y - 2); doc.line(x, y + H + 2, x, y + H + 8); doc.line(x + W, y + H + 2, x + W, y + H + 8);
+  doc.setLineDashPattern([], 0);
+  // fundo: amarelo inteiro, roxo por cima deixando a faixa do rodapé
+  doc.setFillColor(...AMARELO); doc.roundedRect(x, y, W, H, R, R, 'F');
+  doc.setFillColor(...ROXO); doc.roundedRect(x, y, W, H - 8, R, R, 'F'); doc.rect(x, y + H - 8 - R, W, R, 'F');
+  // cabeçalho
+  doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text('SATED/PR', x + 5, y + 7.5);
+  doc.setTextColor(...AMARELO_CLARO); doc.setFontSize(5.5); doc.text('ASSOCIADO(A)', x + W - 5, y + 7.5, { align: 'right' });
+  // dados
+  const larg = 50; let ty = y + 15;
+  doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11.5);
+  const nome = doc.splitTextToSize(p.nome_artistico || p.nome || '', larg).slice(0, 2); doc.text(nome, x + 5, ty); ty += nome.length * 4.6;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(225, 215, 240);
+  if (p.nome_artistico) { const civil = doc.splitTextToSize(p.nome_social || p.nome || '', larg).slice(0, 1); doc.text(civil, x + 5, ty); ty += 3.4; }
+  ty += 1.2;
+  doc.setFontSize(8); doc.setTextColor(255); doc.text('DRT ', x + 5, ty);
+  const wDrt = doc.getTextWidth('DRT '); doc.setFont('helvetica', 'bold'); doc.setTextColor(...AMARELO_CLARO); doc.text(String(drt?.numero || '—'), x + 5 + wDrt, ty);
+  if (drt?.tipo) { const wn = doc.getTextWidth(String(drt?.numero || '—')); doc.setFont('helvetica', 'normal'); doc.setTextColor(225, 215, 240); doc.text(' · ' + drt.tipo, x + 5 + wDrt + wn, ty); }
+  ty += 3.4;
+  if (drt?.funcoes) { doc.setFont('helvetica', 'normal'); doc.setFontSize(5.8); doc.setTextColor(225, 215, 240); const f = doc.splitTextToSize(drt.funcoes, larg).slice(0, 2); doc.text(f, x + 5, ty); ty += f.length * 2.6; }
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(255);
+  doc.text(`${sit?.situacao || ''} até `, x + 5, y + H - 11);
+  const ws = doc.getTextWidth(`${sit?.situacao || ''} até `); doc.setTextColor(...AMARELO_CLARO); doc.text(dataBR(sit?.valido_ate), x + 5 + ws, y + H - 11);
+  // QR
+  const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
+  const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
+  const n = qr.getModuleCount(), lado = 21, qx = x + W - 5 - lado, qy = y + 13, m = (lado - 3) / n;
+  doc.setFillColor(255); doc.roundedRect(qx, qy, lado, lado, 2, 2, 'F');
+  doc.setFillColor(0);
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) doc.rect(qx + 1.5 + c * m, qy + 1.5 + r * m, m + 0.02, m + 0.02, 'F');
+  // rodapé
+  doc.setTextColor(...ROXO_ESC); doc.setFont('helvetica', 'bold'); doc.setFontSize(5.8);
+  doc.text(`Matrícula ${p.id} · confira a validade pelo QR code`, x + 5, y + H - 3.2);
+  // instruções na folha
+  doc.setTextColor(90); doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+  doc.text(['Carteirinha de associado(a) do SATED/PR · tamanho real para impressão.', 'Recorte nas marcas. A situação vale no momento em que o QR code for lido.', `Gerado em ${dataBR(hoje())}.`], 105, y + H + 16, { align: 'center' });
+  doc.save(`carteirinha-sated-${(drt?.numero || p.id)}.pdf`);
 }
 
 async function telaVerificar(token, drtId) {
