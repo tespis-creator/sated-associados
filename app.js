@@ -114,22 +114,24 @@ async function telaMinha() {
     sb.from('interesse_carteirinha').select('*').eq('pessoa_id', p.id).maybeSingle(),
   ]);
   const { data: pedDrt } = await sb.from('drt_correcao').select('*').eq('pessoa_id', p.id).order('criado_em', { ascending: false });
+  const { data: amigo } = await sb.from('amigos_sated').select('*').eq('pessoa_id', p.id).maybeSingle();
+  const drtCart = (i) => (amigo ? { amigo: true } : drt?.[i]);
   const ativo = sit?.situacao === 'Em dia';
   render(`
   <h1>Olá, ${esc(p.nome_social || p.nome_artistico || p.nome)}</h1>
   <div class="cartao"><div class="linha">
     <div><div class="suave">Situação</div>${selo(sit?.situacao)}</div>
     <div><div class="suave">Válido até</div><b>${dataBR(sit?.valido_ate)}</b></div>
-    <div><div class="suave">DRT</div><b>${esc(drt?.[0]?.numero || '—')}</b></div>
+    ${amigo ? '' : `<div><div class="suave">DRT</div><b>${esc(drt?.[0]?.numero || '—')}</b></div>`}
   </div>
   ${sit?.situacao === 'Inadimplente' ? msg('info', 'Sua associação venceu há menos de 90 dias. Para voltar a ficar em dia, basta pagar a mensalidade.') : ''}
   ${sit?.situacao === 'Inativo' ? msg('info', 'Sua associação venceu há mais de 90 dias. Para voltar, é preciso pagar a reassociação e a mensalidade ou anuidade.') : ''}
   </div>
   <div id="meudrt">${drtHTML(drt, pedDrt)}</div>
   <h2>Carteirinha digital</h2>
-  ${ativo && drt?.length > 1 ? `<div style="text-align:center;margin-bottom:12px"><label for="seldrt">Qual DRT mostrar?</label>
+  ${ativo && !amigo && drt?.length > 1 ? `<div style="text-align:center;margin-bottom:12px"><label for="seldrt">Qual DRT mostrar?</label>
      <select id="seldrt" style="max-width:420px">${drt.map((d, i) => `<option value="${i}">${esc(d.numero || 'sem número')} · ${esc(d.tipo || '')} · ${esc((d.funcoes || '').slice(0, 50))}</option>`).join('')}</select></div>` : ''}
-  <div id="cart">${ativo ? carteirinhaHTML(p, sit, drt?.[0]) : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia.')}</div>
+  <div id="cart">${ativo ? carteirinhaHTML(p, sit, drtCart(0)) : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia.')}</div>
   ${ativo ? `<p class="suave" style="text-align:center">Quem ler o QR code vê só seu nome, o DRT mostrado, as funções e a situação.</p>
      <div style="text-align:center;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn ok" id="pdf">Baixar PDF</button>${C.carteirinhaFisica ? '<button class="btn sec" id="pedir">Pedir carteirinha física</button>' : ''}</div>` : ''}
   <div id="rped"></div>
@@ -176,7 +178,7 @@ async function telaMinha() {
   const bpdf = document.getElementById('pdf');
   if (bpdf) bpdf.onclick = async () => {
     bpdf.disabled = true;
-    try { await baixarPDF(p, sit, drt?.[sel ? +sel.value : 0]); } catch (e) { document.getElementById('rped').innerHTML = erro(e); }
+    try { await baixarPDF(p, sit, drtCart(sel ? +sel.value : 0)); } catch (e) { document.getElementById('rped').innerHTML = erro(e); }
     bpdf.disabled = false;
   };
   const bp = document.getElementById('pedir');
@@ -345,7 +347,7 @@ function carteirinhaHTML(p, sit, drt) {
     <div class="corpo"><div class="dados">
       <div class="nome">${esc(p.nome_artistico || p.nome)}</div>
       ${p.nome_artistico ? `<div class="suave">${esc(p.nome_social || p.nome)}</div>` : ''}
-      <div style="margin-top:8px">DRT <b>${esc(drt?.numero || '—')}</b>${drt?.tipo ? ` <span class="suave">· ${esc(drt.tipo)}</span>` : ''}</div>
+      ${drt?.amigo ? '<div style="margin-top:8px"></div>' : `<div style="margin-top:8px">DRT <b>${esc(drt?.numero || '—')}</b>${drt?.tipo ? ` <span class="suave">· ${esc(drt.tipo)}</span>` : ''}</div>`}
       ${drt?.funcoes ? `<div class="suave" style="font-size:13px">${esc(drt.funcoes)}</div>` : ''}
       <div>${selo(sit.situacao)} até <b>${dataBR(sit.valido_ate)}</b></div>
     </div><div class="qr">${qr.createSvgTag({ cellSize: 3, margin: 0, scalable: true })}</div></div>
@@ -379,8 +381,9 @@ async function baixarPDF(p, sit, drt) {
   doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(225, 215, 240);
   if (p.nome_artistico) { const civil = doc.splitTextToSize(p.nome_social || p.nome || '', larg).slice(0, 1); doc.text(civil, x + 5, ty); ty += 3.4; }
   ty += 1.2;
-  doc.setFontSize(8); doc.setTextColor(255); doc.text('DRT ', x + 5, ty);
-  const wDrt = doc.getTextWidth('DRT '); doc.setFont('helvetica', 'bold'); doc.setTextColor(...AMARELO_CLARO); doc.text(String(drt?.numero || '—'), x + 5 + wDrt, ty);
+  doc.setFontSize(8); doc.setTextColor(255);
+  if (!drt?.amigo) doc.text('DRT ', x + 5, ty);
+  const wDrt = doc.getTextWidth('DRT '); if (!drt?.amigo) { doc.setFont('helvetica', 'bold'); doc.setTextColor(...AMARELO_CLARO); doc.text(String(drt?.numero || '—'), x + 5 + wDrt, ty); }
   if (drt?.tipo) { const wn = doc.getTextWidth(String(drt?.numero || '—')); doc.setFont('helvetica', 'normal'); doc.setTextColor(225, 215, 240); doc.text(' · ' + drt.tipo, x + 5 + wDrt + wn, ty); }
   ty += 3.4;
   if (drt?.funcoes) { doc.setFont('helvetica', 'normal'); doc.setFontSize(5.8); doc.setTextColor(225, 215, 240); const f = doc.splitTextToSize(drt.funcoes, larg).slice(0, 2); doc.text(f, x + 5, ty); ty += f.length * 2.6; }
@@ -455,7 +458,7 @@ async function telaVerificar(token, drtId) {
     <div class="suave">Verificação de carteirinha · SATED/PR</div>
     <h1 style="margin-top:8px">${esc(r.nome_artistico || r.nome)}</h1>
     ${r.nome_artistico ? `<div class="suave">${esc(r.nome)}</div>` : ''}
-    <p>DRT <b>${esc(r.drt || '—')}</b>${r.tipo ? ` · ${esc(r.tipo)}` : ''}</p>${r.funcoes ? `<p class="suave">${esc(r.funcoes)}</p>` : ''}
+    ${r.amigo ? '' : `<p>DRT <b>${esc(r.drt || '—')}</b>${r.tipo ? ` · ${esc(r.tipo)}` : ''}</p>${r.funcoes ? `<p class="suave">${esc(r.funcoes)}</p>` : ''}`}
     <p style="font-size:20px">${selo(r.situacao)}</p>
     <p class="suave">Válido até ${dataBR(r.valido_ate)} · consultado em ${dataBR(r.data_referencia)}</p></div>`);
 }
@@ -506,6 +509,8 @@ async function telaPessoa(id) {
     sb.from('isencoes').select('*').eq('pessoa_id', id),
     sb.from('validade_herdada').select('*').eq('pessoa_id', id),
   ]);
+  const { data: amigo } = await sb.from('amigos_sated').select('*').eq('pessoa_id', id).maybeSingle();
+  const temDrt = (drt || []).some((d) => d.numero);
   if (!p) return render(msg('erro', 'Pessoa não encontrada.'));
   render(`<p><a href="#/equipe">← voltar à busca</a></p>
   <h1>${esc(p.nome)} <span class="suave">${esc(p.id)}</span></h1>
@@ -520,6 +525,12 @@ async function telaPessoa(id) {
     <div><div class="suave">Celular</div>${esc(p.celular || '—')}</div><div><div class="suave">Cidade</div>${esc([p.cidade, p.uf].filter(Boolean).join('/') || '—')}</div></div>
     ${p.alertas ? msg('info', 'Alertas: ' + p.alertas) : ''}
     <p class="suave">Origem: ${esc(p.ids_origem || '—')} · categoria de origem: ${esc(p.categoria_origem || '—')}${p.isencao_historica ? ' · isenção histórica: ' + esc(p.isencao_historica) : ''}</p></div>
+  <h2>Categoria</h2><div class="cartao" id="amigobox">${amigo
+    ? `<p><b>Amigo do SATED</b> desde ${dataBR(amigo.desde)} · associado sem direito a voto${amigo.observacao ? ` <span class="suave">(${esc(amigo.observacao)})</span>` : ''}</p><button class="btn sec" id="amigodesf">Desfazer (a pessoa tem DRT)</button>`
+    : temDrt ? '<p class="suave">Associado(a) com DRT.</p>'
+    : `<p>Sem DRT no sistema. Se a secretaria confirmar que a pessoa <b>não tem DRT</b>, ela passa a <b>Amigo do SATED</b> (sem direito a voto).</p>
+       <label>Como foi confirmado</label><input id="amigoobs" placeholder="Ex.: falei com a pessoa por telefone em 07/12">
+       <button class="btn" id="amigomarca">Confirmar: não tem DRT, marcar como Amigo do SATED</button>`}<div id="ramigo"></div></div>
   <h2>DRT</h2><div class="cartao">${drt?.length ? `<table><tr><th>Número</th><th>Tipo</th><th>Funções</th><th>Emissão</th><th>Fonte</th></tr>${drt.map((d) => `<tr><td>${esc(d.numero || '—')}${d.validado ? '' : ' <span class="suave">(validar)</span>'}</td><td>${esc(d.tipo || '')}</td><td>${esc(d.funcoes || '')}</td><td>${dataBR(d.data_emissao)}</td><td class="suave">${esc(d.fonte || '')}</td></tr>`).join('')}</table>` : '<p class="suave">Sem DRT.</p>'}</div>
   <h2>Isenções e validades herdadas</h2><div class="cartao">
     ${isen?.length ? isen.map((i) => `<div>Isenção <b>${esc(i.tipo)}</b> até ${dataBR(i.valida_ate)} <span class="suave">${esc(i.observacao || '')}</span></div>`).join('') : ''}
@@ -534,6 +545,21 @@ async function telaPessoa(id) {
     <div class="linha"><div><label>Nº do lançamento (tesouraria)</label><input id="pl"></div><div><label>Fonte</label><input id="pf" value="Tesouraria (app)"></div></div>
     <label>Observação</label><input id="po">
     <button class="btn" type="submit">Registrar como confirmado</button></form><div id="rp"></div></div>` : ''}`);
+  const am = document.getElementById('amigomarca');
+  if (am) am.onclick = async () => {
+    if (!v('amigoobs')) { document.getElementById('ramigo').innerHTML = msg('erro', 'Anote como foi confirmado antes de marcar.'); return; }
+    am.disabled = true;
+    const { error } = await sb.from('amigos_sated').insert({ pessoa_id: id, observacao: v('amigoobs') });
+    if (error) { document.getElementById('ramigo').innerHTML = erro(error); am.disabled = false; return; }
+    telaPessoa(id);
+  };
+  const ad = document.getElementById('amigodesf');
+  if (ad) ad.onclick = async () => {
+    ad.disabled = true;
+    const { error } = await sb.from('amigos_sated').delete().eq('pessoa_id', id);
+    if (error) { document.getElementById('ramigo').innerHTML = erro(error); ad.disabled = false; return; }
+    telaPessoa(id);
+  };
   const fp = document.getElementById('fp');
   if (fp) fp.onsubmit = async (e) => {
     e.preventDefault();
@@ -585,17 +611,20 @@ async function telaDiretoria() {
   const cont = data.reduce((a, r) => ((a[r.situacao] = (a[r.situacao] || 0) + 1), a), {});
   const ass = data.filter((r) => ['Em dia', 'Inadimplente'].includes(r.situacao));
   const { data: intc } = await sb.from('interesse_carteirinha').select('quanto_pagaria, topa_anuidade');
+  const { data: amg } = await sb.from('amigos_sated').select('pessoa_id');
+  const amigos = new Set((amg || []).map((x) => x.pessoa_id));
+  const votam = data.filter((r) => r.situacao === 'Em dia' && !amigos.has(r.pessoa_id)).length;
   const ic = (f) => (intc || []).filter(f).length;
   render(`<h1>Lista da diretoria</h1>
   <div class="cartao"><div class="linha">${['Em dia', 'Inadimplente', 'Inativo', 'Nunca associado'].map((s) => `<div>${selo(s)}<div style="font-size:22px;font-weight:700">${(cont[s] || 0).toLocaleString('pt-BR')}</div></div>`).join('')}</div>
-  <p class="suave">Situação em ${dataBR(data[0]?.data_referencia)}. Sem CPF e sem contatos.</p></div>
+  <p class="suave">Situação em ${dataBR(data[0]?.data_referencia)}. Sem CPF e sem contatos. Aptos a votar: <b>${votam}</b>${amigos.size ? ` (Amigos do SATED em dia não votam: ${data.filter((r) => r.situacao === 'Em dia' && amigos.has(r.pessoa_id)).length})` : ''}.</p></div>
   <h2>Interesse na carteirinha física (${(intc || []).length})</h2>
   <div class="cartao"><div class="linha">${OPC_PRECO.map((v) => `<div><div class="suave">Pagaria ${esc(v)}</div><div style="font-size:22px;font-weight:700">${ic((x) => x.quanto_pagaria === v)}</div></div>`).join('')}
     <div><div class="suave">Assinaria a automática</div><div style="font-size:22px;font-weight:700">${ic((x) => x.topa_anuidade === true)}</div></div></div>
   <p class="suave">Pesquisa de demanda feita pelo site. As duas perguntas são opcionais.</p></div>
   <h2>Associados em dia e inadimplentes (${ass.length})</h2>
   <div class="cartao"><table><thead><tr><th>Nome</th><th>Nome artístico</th><th>Situação</th><th>Válido até</th></tr></thead><tbody>
-  ${ass.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map((r) => `<tr><td>${esc(r.nome)}</td><td>${esc(r.nome_artistico || '')}</td><td>${selo(r.situacao)}</td><td>${dataBR(r.valido_ate)}</td></tr>`).join('')}
+  ${ass.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map((r) => `<tr><td>${esc(r.nome)}</td><td>${esc(r.nome_artistico || '')}</td><td>${selo(r.situacao)}${amigos.has(r.pessoa_id) ? ' <span class="suave">Amigo · sem voto</span>' : ''}</td><td>${dataBR(r.valido_ate)}</td></tr>`).join('')}
   </tbody></table></div>`);
 }
 
