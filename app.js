@@ -24,6 +24,8 @@ function erro(e) { console.error(e); return msg('erro', 'Algo deu errado: ' + (e
 const PRODUTOS = [
   { id: 'mensal', nome: 'Mensalidade', desc: '30 dias de associação', valor: 29.90, link: 'https://pag.ae/82qfLmtYG', linhas: [['Mensalidade', 29.90]], para: ['Em dia', 'Inadimplente'] },
   { id: 'anual', nome: 'Anuidade', desc: '365 dias de associação', valor: 299.90, link: 'https://pag.ae/7_sFqNZTH', linhas: [['Anuidade', 299.90]], para: ['Em dia', 'Inadimplente'] },
+  { id: 'amensal', nome: 'Mensalidade automática', desc: 'Cobrada todo mês no cartão de crédito, sem precisar lembrar', valor: 29.90, link: 'https://pag.ae/82qfZJA2G', linhas: [['Mensalidade', 29.90]], para: ['Em dia', 'Inadimplente'], recorrente: true },
+  { id: 'aanual', nome: 'Anuidade automática', desc: 'Cobrada uma vez por ano no cartão de crédito, sem precisar lembrar', valor: 299.90, link: 'https://pag.ae/82qf-6shP', linhas: [['Anuidade', 299.90]], para: ['Em dia', 'Inadimplente'], recorrente: true },
   { id: 'rmensal', nome: 'Reassociação + Mensalidade', desc: 'Para quem está há mais de 90 dias sem pagar', valor: 89.90, link: 'https://pag.ae/82qfLGgg1', linhas: [['Reassociação', 60.00], ['Mensalidade', 29.90]], para: ['Inativo', 'Nunca associado'] },
   { id: 'ranual', nome: 'Reassociação + Anuidade', desc: 'Para quem está há mais de 90 dias sem pagar', valor: 359.90, link: 'https://pag.ae/82qfLZ-jm', linhas: [['Reassociação', 60.00], ['Anuidade', 299.90]], para: ['Inativo', 'Nunca associado'] },
 ];
@@ -126,7 +128,7 @@ async function telaMinha() {
      <select id="seldrt" style="max-width:420px">${drt.map((d, i) => `<option value="${i}">${esc(d.numero || 'sem número')} · ${esc(d.tipo || '')} · ${esc((d.funcoes || '').slice(0, 50))}</option>`).join('')}</select></div>` : ''}
   <div id="cart">${ativo ? carteirinhaHTML(p, sit, drt?.[0]) : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia.')}</div>
   ${ativo ? `<p class="suave" style="text-align:center">Quem ler o QR code vê só seu nome, o DRT mostrado, as funções e a situação.</p>
-     <div style="text-align:center;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn ok" id="pdf">Baixar PDF</button><button class="btn sec" id="pedir">Pedir carteirinha física</button></div>` : ''}
+     <div style="text-align:center;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn ok" id="pdf">Baixar PDF</button>${C.carteirinhaFisica ? '<button class="btn sec" id="pedir">Pedir carteirinha física</button>' : ''}</div>` : ''}
   <div id="rped"></div>
   ${ped?.length ? `<p class="suave">Pedidos de carteirinha: ${ped.map((x) => `${esc(x.tipo)} · ${esc(x.status)} · ${dataBR(x.criado_em)}`).join('; ')}</p>` : ''}
 
@@ -135,16 +137,16 @@ async function telaMinha() {
     ${x.para.includes(sit?.situacao || 'Nunca associado') ? '<span class="tag">Indicado para você</span>' : ''}
     <div class="pnome">${esc(x.nome)}</div><div class="suave">${esc(x.desc)}</div>
     <div class="preco">${moeda(x.valor)}</div>
-    <a class="btn ${x.para.includes(sit?.situacao || 'Nunca associado') ? 'ok' : 'sec'}" href="${x.link}" target="_blank" rel="noopener">Pagar no PagBank</a>
-    ${C.pixChave ? `<button class="btn sec pix" data-p="${x.id}">Pagar com Pix</button>` : ''}
+    <a class="btn ${x.para.includes(sit?.situacao || 'Nunca associado') ? 'ok' : 'sec'}" href="${x.link}" target="_blank" rel="noopener">${x.recorrente ? 'Assinar no PagBank' : 'Pagar no PagBank'}</a>
+    ${C.pixChave && !x.recorrente ? `<button class="btn sec pix" data-p="${x.id}">Pagar com Pix</button>` : ''}
   </div>`).join('')}</div>
   <div id="pixbox"></div>
-  <p class="suave">No PagBank dá para pagar com cartão (em até 18x), Pix, débito ou boleto. Depois de pagar, envie o comprovante abaixo para a tesouraria conferir.</p>
+  <p class="suave">No PagBank dá para pagar com cartão (em até 18x), Pix, débito ou boleto. As opções automáticas são só no cartão de crédito e podem ser canceladas a qualquer momento. Depois de pagar, envie o comprovante abaixo para a tesouraria conferir.</p>
 
   <h2>Enviar comprovante de pagamento</h2>
   <div class="cartao"><form id="fc">
     <div class="linha">
-      <div><label>O que você pagou</label><select id="ct">${PRODUTOS.map((x) => `<option value="${x.id}"${x.para.includes(sit?.situacao || 'Nunca associado') && x.id.endsWith('mensal') ? ' selected' : ''}>${esc(x.nome)} · ${moeda(x.valor)}</option>`).join('')}</select></div>
+      <div><label>O que você pagou</label><select id="ct">${PRODUTOS.map((x) => `<option value="${x.id}"${x.para.includes(sit?.situacao || 'Nunca associado') && ['mensal', 'rmensal'].includes(x.id) ? ' selected' : ''}>${esc(x.nome)} · ${moeda(x.valor)}</option>`).join('')}</select></div>
       <div><label>Data do pagamento</label><input id="cd" type="date" required max="${hoje()}" value="${hoje()}"></div>
     </div>
     <label>Comprovante (imagem ou PDF)</label><input id="cf" type="file" accept="image/*,application/pdf" required>
