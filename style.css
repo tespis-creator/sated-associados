@@ -91,5 +91,21 @@ tr.clicavel{cursor:pointer}tr.clicavel:hover td{background:var(--amarelo-100)}
 .entrar .lado li::before{content:"";position:absolute;left:0;top:11px;width:14px;height:14px;border-radius:4px;background:var(--amarelo-500)}
 .entrar .form{padding:clamp(24px,4vw,44px)}
 .entrar .form h2{margin-top:0}
-@media (max-width:720px){.entrar{grid-template-columns:1fr}.entrar .lado ul{display:none}
+@media (max-width:720px){.produtos{grid-template-columns:1fr}.entrar{grid-template-columns:1fr}.entrar .lado ul{display:none}
   .carteirinha .corpo{gap:12px}.carteirinha .qr svg{width:96px;height:96px}nav{width:100%}}
+/* pagar */
+a.btn{display:inline-block;text-decoration:none;text-align:center;background:var(--roxo-700);color:#fff;border-radius:12px;padding:12px 20px;font-weight:700;margin-top:14px;transition:background .15s}
+a.btn:hover{background:var(--roxo-600)}
+a.btn.ok{background:var(--amarelo-500);color:var(--roxo-900)}a.btn.ok:hover{background:var(--amarelo-400)}
+a.btn.sec{background:#fff;color:var(--roxo-700);border:1.5px solid var(--roxo-100)}a.btn.sec:hover{border-color:var(--roxo-500);background:var(--roxo-50)}
+.produtos{display:grid;grid-template-columns:repeat(2,1fr);gap:18px 14px;margin-bottom:6px;padding-top:8px}
+.produto{background:#fff;border:1.5px solid var(--linha);border-radius:var(--raio);padding:20px;display:flex;flex-direction:column;position:relative}
+.produto.indicado{border-color:var(--roxo-500);box-shadow:var(--sombra);background:linear-gradient(180deg,var(--roxo-50),#fff 60%)}
+.produto .tag{position:absolute;top:-11px;left:16px;background:var(--amarelo-500);color:var(--roxo-900);font-size:11px;font-weight:800;padding:3px 10px;border-radius:99px;letter-spacing:.3px}
+.produto .pnome{font-weight:800;color:var(--roxo-900);font-size:16px}
+.produto .preco{font-size:26px;font-weight:800;color:var(--roxo-700);margin:10px 0 auto;letter-spacing:-.5px}
+.produto .btn{width:100%;margin-top:12px}
+.pixcard{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+.pixcard .qrpix svg{width:180px;height:180px;display:block}
+.pixcard>div:last-child{flex:1;min-width:240px}
+.pixcard textarea{font-family:ui-monospace,monospace;font-size:12px;resize:none}

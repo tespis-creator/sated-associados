@@ -20,6 +20,23 @@ const ehTesouraria = () => ['admin', 'tesouraria'].includes(S.papel);
 function render(html) { $app.innerHTML = html; }
 function erro(e) { console.error(e); return msg('erro', 'Algo deu errado: ' + (e?.message || e)); }
 
+// ---------- produtos de pagamento (links PagBank da conta SATED PR) ----------
+const PRODUTOS = [
+  { id: 'mensal', nome: 'Mensalidade', desc: '30 dias de associação', valor: 29.90, link: 'https://pag.ae/82qfLmtYG', linhas: [['Mensalidade', 29.90]], para: ['Em dia', 'Inadimplente'] },
+  { id: 'anual', nome: 'Anuidade', desc: '365 dias de associação', valor: 299.90, link: 'https://pag.ae/7_sFqNZTH', linhas: [['Anuidade', 299.90]], para: ['Em dia', 'Inadimplente'] },
+  { id: 'rmensal', nome: 'Reassociação + Mensalidade', desc: 'Para quem está há mais de 90 dias sem pagar', valor: 89.90, link: 'https://pag.ae/82qfLGgg1', linhas: [['Reassociação', 60.00], ['Mensalidade', 29.90]], para: ['Inativo', 'Nunca associado'] },
+  { id: 'ranual', nome: 'Reassociação + Anuidade', desc: 'Para quem está há mais de 90 dias sem pagar', valor: 359.90, link: 'https://pag.ae/82qfLZ-jm', linhas: [['Reassociação', 60.00], ['Anuidade', 299.90]], para: ['Inativo', 'Nunca associado'] },
+];
+// Pix "copia e cola" estático (padrão EMV do Banco Central), com valor
+function pixPayload(chave, valor, txid = '***', nome = 'SATED PR', cidade = 'CURITIBA') {
+  const f = (id, v) => id + String(v.length).padStart(2, '0') + v;
+  const conta = f('00', 'br.gov.bcb.pix') + f('01', chave);
+  let s = f('00', '01') + f('26', conta) + f('52', '0000') + f('53', '986') + f('54', valor.toFixed(2)) + f('58', 'BR') + f('59', nome.slice(0, 25)) + f('60', cidade.slice(0, 15)) + f('62', f('05', String(txid).replace(/[^A-Za-z0-9]/g, '').slice(0, 25) || '***')) + '6304';
+  let crc = 0xffff;
+  for (let i = 0; i < s.length; i++) { crc ^= s.charCodeAt(i) << 8; for (let j = 0; j < 8; j++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff; }
+  return s + crc.toString(16).toUpperCase().padStart(4, '0');
+}
+
 function montarNav() {
   const l = [];
   if (S.user) {
@@ -113,12 +130,22 @@ async function telaMinha() {
   <div id="rped"></div>
   ${ped?.length ? `<p class="suave">Pedidos de carteirinha: ${ped.map((x) => `${esc(x.tipo)} · ${esc(x.status)} · ${dataBR(x.criado_em)}`).join('; ')}</p>` : ''}
 
+  <h2>Pagar</h2>
+  <div class="produtos">${[...PRODUTOS].sort((a, b) => b.para.includes(sit?.situacao || 'Nunca associado') - a.para.includes(sit?.situacao || 'Nunca associado')).map((x) => `<div class="produto${x.para.includes(sit?.situacao || 'Nunca associado') ? ' indicado' : ''}">
+    ${x.para.includes(sit?.situacao || 'Nunca associado') ? '<span class="tag">Indicado para você</span>' : ''}
+    <div class="pnome">${esc(x.nome)}</div><div class="suave">${esc(x.desc)}</div>
+    <div class="preco">${moeda(x.valor)}</div>
+    <a class="btn ${x.para.includes(sit?.situacao || 'Nunca associado') ? 'ok' : 'sec'}" href="${x.link}" target="_blank" rel="noopener">Pagar no PagBank</a>
+    ${C.pixChave ? `<button class="btn sec pix" data-p="${x.id}">Pagar com Pix</button>` : ''}
+  </div>`).join('')}</div>
+  <div id="pixbox"></div>
+  <p class="suave">No PagBank dá para pagar com cartão (em até 18x), Pix, débito ou boleto. Depois de pagar, envie o comprovante abaixo para a tesouraria conferir.</p>
+
   <h2>Enviar comprovante de pagamento</h2>
   <div class="cartao"><form id="fc">
     <div class="linha">
-      <div><label>Tipo</label><select id="ct"><option>Mensalidade</option><option>Anuidade</option><option>Reassociação</option></select></div>
-      <div><label>Data do pagamento</label><input id="cd" type="date" required max="${hoje()}"></div>
-      <div><label>Valor (R$)</label><input id="cv" type="number" step="0.01" min="0" required></div>
+      <div><label>O que você pagou</label><select id="ct">${PRODUTOS.map((x) => `<option value="${x.id}"${x.para.includes(sit?.situacao || 'Nunca associado') && x.id.endsWith('mensal') ? ' selected' : ''}>${esc(x.nome)} · ${moeda(x.valor)}</option>`).join('')}</select></div>
+      <div><label>Data do pagamento</label><input id="cd" type="date" required max="${hoje()}" value="${hoje()}"></div>
     </div>
     <label>Comprovante (imagem ou PDF)</label><input id="cf" type="file" accept="image/*,application/pdf" required>
     <button class="btn" type="submit">Enviar</button>
@@ -150,6 +177,20 @@ async function telaMinha() {
     const { error } = await sb.from('pedidos_carteirinha').insert({ pessoa_id: p.id, tipo: 'física' });
     document.getElementById('rped').innerHTML = error ? erro(error) : msg('ok', 'Pedido registrado. A secretaria avisa quando estiver pronta.');
   };
+  document.querySelectorAll('button.pix').forEach((b) => { b.onclick = () => {
+    const x = PRODUTOS.find((y) => y.id === b.dataset.p);
+    const code = pixPayload(C.pixChave, x.valor, p.id);
+    const qr = qrcode(0, 'M'); qr.addData(code); qr.make();
+    document.getElementById('pixbox').innerHTML = `<div class="cartao pixcard"><div class="qrpix">${qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true })}</div>
+      <div><h3 style="margin:0 0 4px">Pix · ${esc(x.nome)} · ${moeda(x.valor)}</h3>
+      <p class="suave">Leia o QR code no app do seu banco ou copie o código abaixo. Chave Pix: <b>${esc(C.pixChaveExibir || C.pixChave)}</b> (SATED/PR).</p>
+      <textarea readonly rows="3" id="pixcode">${esc(code)}</textarea>
+      <button class="btn" id="copiapix">Copiar código Pix</button>
+      <p class="suave">Depois de pagar, envie o comprovante logo abaixo.</p></div></div>`;
+    document.getElementById('ct').value = x.id;
+    document.getElementById('copiapix').onclick = async () => { await navigator.clipboard.writeText(code).catch(() => {}); document.getElementById('copiapix').textContent = 'Copiado!'; };
+    document.getElementById('pixbox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }; });
   document.getElementById('fc').onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button'); btn.disabled = true;
@@ -161,10 +202,11 @@ async function telaMinha() {
       const path = `${p.id}/${Date.now()}.${ext}`;
       const up = await sb.storage.from('comprovantes').upload(path, f, { contentType: f.type });
       if (up.error) throw up.error;
-      const { error } = await sb.from('pagamentos').insert({
-        pessoa_id: p.id, data: document.getElementById('cd').value, valor: document.getElementById('cv').value,
-        tipo: document.getElementById('ct').value, qtd: 1, status: 'aguardando', comprovante_path: path, fonte: 'App (associado)',
-      });
+      const prod = PRODUTOS.find((x) => x.id === document.getElementById('ct').value);
+      const { error } = await sb.from('pagamentos').insert(prod.linhas.map(([tipo, valor]) => ({
+        pessoa_id: p.id, data: document.getElementById('cd').value, valor,
+        tipo, qtd: 1, status: 'aguardando', comprovante_path: path, fonte: 'App (associado) · ' + prod.nome,
+      })));
       if (error) throw error;
       out.innerHTML = msg('ok', 'Comprovante enviado. A tesouraria vai conferir.');
       e.target.reset();
