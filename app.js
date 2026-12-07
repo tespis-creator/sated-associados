@@ -82,7 +82,7 @@ async function telaMinha() {
   const p = S.pessoa;
   const [{ data: sit }, { data: drt }, { data: pags }, { data: ped }] = await Promise.all([
     sb.from('situacao_associado').select('*').eq('pessoa_id', p.id).maybeSingle(),
-    sb.from('drt').select('*').eq('pessoa_id', p.id).order('validado', { ascending: false }),
+    sb.from('drt_numero').select('*').eq('pessoa_id', p.id).order('data_emissao', { ascending: false, nullsFirst: false }),
     sb.from('pagamentos').select('*').eq('pessoa_id', p.id).order('data', { ascending: false }),
     sb.from('pedidos_carteirinha').select('*').eq('pessoa_id', p.id).order('criado_em', { ascending: false }),
   ]);
@@ -98,8 +98,10 @@ async function telaMinha() {
   ${sit?.situacao === 'Inativo' ? msg('info', 'Sua associação venceu há mais de 90 dias. Para voltar, é preciso pagar a reassociação e a mensalidade ou anuidade.') : ''}
   </div>
   <h2>Carteirinha digital</h2>
-  ${ativo ? carteirinhaHTML(p, sit, drt?.[0]) : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia.')}
-  ${ativo ? `<p class="suave" style="text-align:center">Quem ler o QR code vê só seu nome, DRT e situação.</p>
+  ${ativo && drt?.length > 1 ? `<div style="text-align:center;margin-bottom:12px"><label for="seldrt">Qual DRT mostrar?</label>
+     <select id="seldrt" style="max-width:420px">${drt.map((d, i) => `<option value="${i}">${esc(d.numero || 'sem número')} · ${esc(d.tipo || '')} · ${esc((d.funcoes || '').slice(0, 50))}</option>`).join('')}</select></div>` : ''}
+  <div id="cart">${ativo ? carteirinhaHTML(p, sit, drt?.[0]) : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia.')}</div>
+  ${ativo ? `<p class="suave" style="text-align:center">Quem ler o QR code vê só seu nome, o DRT mostrado, as funções e a situação.</p>
      <div style="text-align:center"><button class="btn sec" id="pedir">Pedir carteirinha física</button></div>` : ''}
   <div id="rped"></div>
   ${ped?.length ? `<p class="suave">Pedidos de carteirinha: ${ped.map((x) => `${esc(x.tipo)} · ${esc(x.status)} · ${dataBR(x.criado_em)}`).join('; ')}</p>` : ''}
@@ -127,6 +129,8 @@ async function telaMinha() {
     <div><div class="suave">Cidade</div>${esc([p.cidade, p.uf].filter(Boolean).join('/') || '—')}</div>
   </div><p class="suave">Para corrigir algum dado, fale com a secretaria.</p></div>`);
 
+  const sel = document.getElementById('seldrt');
+  if (sel) sel.onchange = () => { document.getElementById('cart').innerHTML = carteirinhaHTML(p, sit, drt[+sel.value]); };
   const bp = document.getElementById('pedir');
   if (bp) bp.onclick = async () => {
     bp.disabled = true;
@@ -157,23 +161,24 @@ async function telaMinha() {
 }
 
 function carteirinhaHTML(p, sit, drt) {
-  const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}`;
+  const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
   const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
   return `<div class="carteirinha">
     <div class="topo">SATED/PR<small>Carteira de associado(a)</small></div>
     <div class="corpo"><div class="dados">
       <div class="nome">${esc(p.nome_artistico || p.nome)}</div>
       ${p.nome_artistico ? `<div class="suave">${esc(p.nome_social || p.nome)}</div>` : ''}
-      <div style="margin-top:8px">DRT <b>${esc(drt?.numero || '—')}</b></div>
+      <div style="margin-top:8px">DRT <b>${esc(drt?.numero || '—')}</b>${drt?.tipo ? ` <span class="suave">· ${esc(drt.tipo)}</span>` : ''}</div>
+      ${drt?.funcoes ? `<div class="suave" style="font-size:13px">${esc(drt.funcoes)}</div>` : ''}
       <div>${selo(sit.situacao)} até <b>${dataBR(sit.valido_ate)}</b></div>
     </div><div class="qr">${qr.createSvgTag({ cellSize: 3, margin: 0, scalable: true })}</div></div>
     <div class="rodape">Matrícula ${esc(p.id)} · confira a validade pelo QR code</div></div>`;
 }
 
-async function telaVerificar(token) {
+async function telaVerificar(token, drtId) {
   render('<p class="carregando">Conferindo…</p>');
   const ok = /^[0-9a-f-]{36}$/i.test(token);
-  const { data, error } = ok ? await sb.rpc('verificar_carteirinha', { t: token }) : { data: [] };
+  const { data, error } = ok ? await sb.rpc('verificar_carteirinha_drt', { t: token, d: /^\d+$/.test(drtId || '') ? +drtId : null }) : { data: [] };
   if (error) return render(erro(error));
   const r = data?.[0];
   if (!r) return render(`<div class="cartao">${msg('erro', 'Carteirinha não encontrada.')}</div>`);
@@ -181,7 +186,7 @@ async function telaVerificar(token) {
     <div class="suave">Verificação de carteirinha · SATED/PR</div>
     <h1 style="margin-top:8px">${esc(r.nome_artistico || r.nome)}</h1>
     ${r.nome_artistico ? `<div class="suave">${esc(r.nome)}</div>` : ''}
-    <p>DRT <b>${esc(r.drt || '—')}</b></p>
+    <p>DRT <b>${esc(r.drt || '—')}</b>${r.tipo ? ` · ${esc(r.tipo)}` : ''}</p>${r.funcoes ? `<p class="suave">${esc(r.funcoes)}</p>` : ''}
     <p style="font-size:20px">${selo(r.situacao)}</p>
     <p class="suave">Válido até ${dataBR(r.valido_ate)} · consultado em ${dataBR(r.data_referencia)}</p></div>`);
 }
@@ -227,7 +232,7 @@ async function telaPessoa(id) {
   const [{ data: p }, { data: sit }, { data: drt }, { data: pags }, { data: isen }, { data: herd }] = await Promise.all([
     sb.from('pessoas').select('*').eq('id', id).maybeSingle(),
     sb.from('situacao_associado').select('*').eq('pessoa_id', id).maybeSingle(),
-    sb.from('drt').select('*').eq('pessoa_id', id),
+    sb.from('drt_numero').select('*').eq('pessoa_id', id),
     sb.from('pagamentos').select('*').eq('pessoa_id', id).order('data', { ascending: false }),
     sb.from('isencoes').select('*').eq('pessoa_id', id),
     sb.from('validade_herdada').select('*').eq('pessoa_id', id),
@@ -246,7 +251,7 @@ async function telaPessoa(id) {
     <div><div class="suave">Celular</div>${esc(p.celular || '—')}</div><div><div class="suave">Cidade</div>${esc([p.cidade, p.uf].filter(Boolean).join('/') || '—')}</div></div>
     ${p.alertas ? msg('info', 'Alertas: ' + p.alertas) : ''}
     <p class="suave">Origem: ${esc(p.ids_origem || '—')} · categoria de origem: ${esc(p.categoria_origem || '—')}${p.isencao_historica ? ' · isenção histórica: ' + esc(p.isencao_historica) : ''}</p></div>
-  <h2>DRT</h2><div class="cartao">${drt?.length ? `<table><tr><th>Número</th><th>Funções</th><th>Emissão</th><th>Fonte</th></tr>${drt.map((d) => `<tr><td>${esc(d.numero || '—')}${d.validado ? '' : ' <span class="suave">(validar)</span>'}</td><td>${esc(d.funcoes || '')}</td><td>${dataBR(d.data_emissao)}</td><td class="suave">${esc(d.fonte || '')}</td></tr>`).join('')}</table>` : '<p class="suave">Sem DRT.</p>'}</div>
+  <h2>DRT</h2><div class="cartao">${drt?.length ? `<table><tr><th>Número</th><th>Tipo</th><th>Funções</th><th>Emissão</th><th>Fonte</th></tr>${drt.map((d) => `<tr><td>${esc(d.numero || '—')}${d.validado ? '' : ' <span class="suave">(validar)</span>'}</td><td>${esc(d.tipo || '')}</td><td>${esc(d.funcoes || '')}</td><td>${dataBR(d.data_emissao)}</td><td class="suave">${esc(d.fonte || '')}</td></tr>`).join('')}</table>` : '<p class="suave">Sem DRT.</p>'}</div>
   <h2>Isenções e validades herdadas</h2><div class="cartao">
     ${isen?.length ? isen.map((i) => `<div>Isenção <b>${esc(i.tipo)}</b> até ${dataBR(i.valida_ate)} <span class="suave">${esc(i.observacao || '')}</span></div>`).join('') : ''}
     ${herd?.length ? herd.map((h) => `<div>Validade herdada até ${dataBR(h.valida_ate)} <span class="suave">${esc(h.fonte || '')}</span></div>`).join('') : ''}
@@ -323,8 +328,8 @@ async function telaDiretoria() {
 async function rotear() {
   let h = location.hash.replace(/^#/, '') || '/';
   if (/access_token|error_description/.test(h)) h = '/';
-  const m = h.match(/^\/v\/(.+)$/);
-  if (m) { montarNav(); return telaVerificar(decodeURIComponent(m[1])); }
+  const m = h.match(/^\/v\/([^/]+)(?:\/(\d+))?$/);
+  if (m) { montarNav(); return telaVerificar(decodeURIComponent(m[1]), m[2]); }
   if (!S.user) { montarNav(); return telaLogin(); }
   montarNav();
   render('<p class="carregando">Carregando…</p>');
