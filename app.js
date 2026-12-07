@@ -50,12 +50,19 @@ async function carregarSessao() {
 // ---------- telas ----------
 function telaLogin() {
   render(`
-  <div class="cartao" style="max-width:460px;margin:0 auto">
-    <h1>Entrar</h1>
-    <p class="suave">Digite o e-mail cadastrado no SATED. Enviaremos um link de acesso, sem senha.</p>
-    <form id="f"><label for="em">E-mail</label><input id="em" type="email" required autocomplete="email">
-    <button class="btn" type="submit">Enviar link de acesso</button></form>
-    <div id="r"></div>
+  <div class="entrar">
+    <div class="lado">
+      <h1>Sua associação ao SATED/PR, na palma da mão.</h1>
+      <p>Artistas e técnicos do Paraná acompanham a associação e mostram a carteirinha digital pelo celular.</p>
+      <ul><li>Carteirinha digital com QR code</li><li>Situação sempre atualizada</li><li>Um cartão para cada DRT</li></ul>
+    </div>
+    <div class="form">
+      <h2>Entrar</h2>
+      <p class="suave">Digite o e-mail cadastrado no SATED. Enviaremos um link de acesso, sem senha.</p>
+      <form id="f"><label for="em">E-mail</label><input id="em" type="email" required autocomplete="email" placeholder="seu@email.com">
+      <button class="btn" type="submit" style="width:100%">Enviar link de acesso</button></form>
+      <div id="r"></div>
+    </div>
   </div>`);
   document.getElementById('f').onsubmit = async (e) => {
     e.preventDefault();
@@ -164,7 +171,7 @@ function carteirinhaHTML(p, sit, drt) {
   const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
   const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
   return `<div class="carteirinha">
-    <div class="topo">SATED/PR<small>Carteira de associado(a)</small></div>
+    <div class="topo">SATED/PR<small>Associado(a)</small></div>
     <div class="corpo"><div class="dados">
       <div class="nome">${esc(p.nome_artistico || p.nome)}</div>
       ${p.nome_artistico ? `<div class="suave">${esc(p.nome_social || p.nome)}</div>` : ''}
