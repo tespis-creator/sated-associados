@@ -43,7 +43,7 @@ function montarNav() {
   const l = [];
   if (S.user) {
     if (S.pessoa) l.push('<a href="#/minha">Minha associação</a>');
-    if (podeVerTodos()) l.push('<a href="#/equipe">Pessoas</a>');
+    if (podeVerTodos()) l.push('<a href="#/equipe">Pessoas</a>', '<a href="#/drt">Conferir DRT</a>');
     if (ehTesouraria()) l.push('<a href="#/pagamentos">Pagamentos</a>');
     if (ehEquipe()) l.push('<a href="#/diretoria">Lista da diretoria</a>');
     l.push('<button id="sair">Sair</button>');
@@ -113,6 +113,7 @@ async function telaMinha() {
     sb.from('pedidos_carteirinha').select('*').eq('pessoa_id', p.id).order('criado_em', { ascending: false }),
     sb.from('interesse_carteirinha').select('*').eq('pessoa_id', p.id).maybeSingle(),
   ]);
+  const { data: pedDrt } = await sb.from('drt_correcao').select('*').eq('pessoa_id', p.id).order('criado_em', { ascending: false });
   const ativo = sit?.situacao === 'Em dia';
   render(`
   <h1>Olá, ${esc(p.nome_social || p.nome_artistico || p.nome)}</h1>
@@ -124,6 +125,7 @@ async function telaMinha() {
   ${sit?.situacao === 'Inadimplente' ? msg('info', 'Sua associação venceu há menos de 90 dias. Para voltar a ficar em dia, basta pagar a mensalidade.') : ''}
   ${sit?.situacao === 'Inativo' ? msg('info', 'Sua associação venceu há mais de 90 dias. Para voltar, é preciso pagar a reassociação e a mensalidade ou anuidade.') : ''}
   </div>
+  <div id="meudrt">${drtHTML(drt, pedDrt)}</div>
   <h2>Carteirinha digital</h2>
   ${ativo && drt?.length > 1 ? `<div style="text-align:center;margin-bottom:12px"><label for="seldrt">Qual DRT mostrar?</label>
      <select id="seldrt" style="max-width:420px">${drt.map((d, i) => `<option value="${i}">${esc(d.numero || 'sem número')} · ${esc(d.tipo || '')} · ${esc((d.funcoes || '').slice(0, 50))}</option>`).join('')}</select></div>` : ''}
@@ -184,6 +186,7 @@ async function telaMinha() {
     document.getElementById('rped').innerHTML = error ? erro(error) : msg('ok', 'Pedido registrado. A secretaria avisa quando estiver pronta.');
   };
   ligarInteresse(p);
+  ligarDrt(p, drt);
   document.querySelectorAll('button.pix').forEach((b) => { b.onclick = () => {
     const x = PRODUTOS.find((y) => y.id === b.dataset.p);
     const code = pixPayload(C.pixChave, x.valor, p.id);
@@ -220,6 +223,118 @@ async function telaMinha() {
     } catch (err) { out.innerHTML = erro(err); }
     btn.disabled = false;
   };
+}
+
+// ---------- conferência de DRT pelo associado (pend. 13) ----------
+const tipoPorNumero = (n) => { const x = parseInt(String(n || '').replace(/\D/g, ''), 10); return x >= 18000 && x <= 19999 ? 'Técnico' : 'Artista'; };
+function drtHTML(drt, pedidos) {
+  drt = drt || []; pedidos = pedidos || [];
+  const aberto = (id) => pedidos.find((x) => x.status === 'aguardando' && (x.drt_numero_id || 0) === (id || 0));
+  const aValidar = drt.filter((d) => !d.validado && !aberto(d.id));
+  const recusados = pedidos.filter((x) => x.status === 'recusado' && x.resposta).slice(0, 2);
+  const linha = (d) => {
+    const pd = aberto(d.id);
+    return `<div class="drtlinha"><div><b>${esc(d.numero || 'sem número')}</b> <span class="suave">${esc(d.tipo || '')}</span>
+      <div class="suave">${esc(d.funcoes || 'funções não registradas')} · emissão ${dataBR(d.data_emissao)}</div></div>
+      <div class="drtacoes">${d.validado ? '<span class="tag ok">Conferido</span>'
+        : pd ? `<span class="tag">Enviado em ${dataBR(pd.criado_em)} · aguardando a secretaria</span>`
+        : `<button class="btn ok drtok" data-id="${d.id}">Está certo</button><button class="btn sec drtfix" data-id="${d.id}">Corrigir</button>`}</div></div>`;
+  };
+  const novoAberto = aberto(null);
+  return `<div class="cartao${aValidar.length ? ' alerta' : ''}">
+    <h3 style="margin:0 0 6px">Seu DRT</h3>
+    ${aValidar.length ? '<p><b>Confira seu DRT.</b> Alguns dados vieram incompletos dos cadastros antigos. Confirme ou corrija para a secretaria validar.</p>' : ''}
+    ${drt.length ? drt.map(linha).join('') : '<p class="suave">Nenhum DRT registrado no seu cadastro.</p>'}
+    ${recusados.map((x) => msg('info', 'Resposta da secretaria: ' + x.resposta)).join('')}
+    <p style="margin:10px 0 0">${novoAberto ? `<span class="tag">Novo DRT enviado em ${dataBR(novoAberto.criado_em)} · aguardando a secretaria</span>`
+      : `<a href="#" id="drtnovo">${drt.length ? 'Tenho outro DRT que não aparece aqui' : 'Tenho DRT e quero informar'}</a>`}</p>
+    <div id="drtform"></div><div id="drtres"></div></div>`;
+}
+function ligarDrt(p, drt) {
+  const box = document.getElementById('meudrt'); if (!box) return;
+  const recarregar = async () => {
+    const [{ data: d2 }, { data: pd }] = await Promise.all([
+      sb.from('drt_numero').select('*').eq('pessoa_id', p.id).order('data_emissao', { ascending: false, nullsFirst: false }),
+      sb.from('drt_correcao').select('*').eq('pessoa_id', p.id).order('criado_em', { ascending: false }),
+    ]);
+    box.innerHTML = drtHTML(d2, pd); ligarDrt(p, d2);
+  };
+  const enviar = async (reg) => {
+    const { error } = await sb.from('drt_correcao').insert({ pessoa_id: p.id, ...reg });
+    if (error) { document.getElementById('drtres').innerHTML = /duplicate|um_aberto/.test(error.message) ? msg('info', 'Já existe um pedido aguardando a secretaria.') : erro(error); return false; }
+    await recarregar();
+    document.getElementById('drtres').innerHTML = msg('ok', 'Enviado. A secretaria vai conferir no registro do SATED.');
+    return true;
+  };
+  const formulario = (d) => {
+    const f = document.getElementById('drtform');
+    f.innerHTML = `<form id="fdrt" class="drtform">
+      <div class="linha"><div><label>Número do DRT</label><input id="dn" inputmode="numeric" maxlength="12" value="${esc(d?.numero || '')}" required></div>
+      <div><label>Data de emissão (se souber)</label><input id="dd" type="date" max="${hoje()}" value="${esc(d?.data_emissao || '')}"></div></div>
+      <label>Funções que constam no DRT</label><input id="df" maxlength="300" placeholder="Ex.: Ator, Iluminador" value="${esc(d?.funcoes || '')}">
+      <label>Algo mais? (opcional)</label><textarea id="dm" rows="2" maxlength="1000"></textarea>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" type="submit">Enviar para a secretaria</button><button class="btn sec" type="button" id="dcanc">Cancelar</button></div></form>`;
+    document.getElementById('dcanc').onclick = () => { f.innerHTML = ''; };
+    document.getElementById('fdrt').onsubmit = async (e) => {
+      e.preventDefault(); const b = e.target.querySelector('button[type=submit]'); b.disabled = true;
+      const ok = await enviar({ drt_numero_id: d?.id || null, pedido: d ? 'corrigir' : 'novo',
+        numero_informado: v('dn') || null, funcoes_informadas: v('df') || null, data_informada: v('dd') || null, mensagem: v('dm') || null });
+      if (!ok) b.disabled = false;
+    };
+    f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  box.querySelectorAll('button.drtok').forEach((b) => (b.onclick = async () => {
+    b.disabled = true; const d = drt.find((x) => String(x.id) === b.dataset.id);
+    if (!(await enviar({ drt_numero_id: d.id, pedido: 'confirmar', numero_informado: d.numero, funcoes_informadas: d.funcoes, data_informada: d.data_emissao }))) b.disabled = false;
+  }));
+  box.querySelectorAll('button.drtfix').forEach((b) => (b.onclick = () => formulario(drt.find((x) => String(x.id) === b.dataset.id))));
+  const ln = document.getElementById('drtnovo');
+  if (ln) ln.onclick = (e) => { e.preventDefault(); formulario(null); };
+}
+
+async function telaDrt() {
+  if (!podeVerTodos()) return render(msg('erro', 'Acesso restrito à secretaria e à tesouraria.'));
+  const { data, error } = await sb.from('drt_correcao').select('*, pessoas(nome), drt_numero(numero,tipo,funcoes,data_emissao)').eq('status', 'aguardando').order('criado_em');
+  if (error) return render(erro(error));
+  const nomePedido = { confirmar: 'Confirmou que está certo', corrigir: 'Pediu correção', novo: 'Informou DRT novo' };
+  render(`<h1>DRT enviados pelos associados</h1>
+  <p class="suave">Confira no registro (planilha REGISTROS PROFISSIONAIS) antes de aplicar. Ao aplicar, o DRT fica marcado como conferido e aparece assim na carteirinha.</p>
+  ${data.length ? data.map((g) => { const a = g.drt_numero || {}; const n = g.numero_informado || a.numero || '';
+    return `<div class="cartao" data-id="${g.id}">
+    <div class="linha"><div><b><a href="#/pessoa/${esc(g.pessoa_id)}">${esc(g.pessoas?.nome || g.pessoa_id)}</a></b> <span class="suave">${esc(g.pessoa_id)}</span><div class="suave">${esc(nomePedido[g.pedido])} em ${dataBR(g.criado_em)}</div></div>
+    <div><div class="suave">Como está hoje</div>${g.drt_numero_id ? `${esc(a.numero || 'sem número')} · ${esc(a.tipo || '')}<div class="suave">${esc(a.funcoes || '—')} · ${dataBR(a.data_emissao)}</div>` : '<span class="suave">(DRT novo)</span>'}</div></div>
+    ${g.mensagem ? msg('info', 'Mensagem: ' + g.mensagem) : ''}
+    <div class="linha"><div><label>Número</label><input class="n" value="${esc(n)}"></div>
+      <div><label>Tipo</label><select class="t">${['Artista', 'Técnico'].map((t) => `<option${t === (g.numero_informado ? tipoPorNumero(n) : a.tipo || tipoPorNumero(n)) ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div><label>Emissão</label><input class="d" type="date" value="${esc(g.data_informada || a.data_emissao || '')}"></div></div>
+    <label>Funções</label><input class="f" value="${esc(g.funcoes_informadas || a.funcoes || '')}">
+    <label>Resposta ao associado (aparece para a pessoa se recusar)</label><input class="r2">
+    <button class="btn ok">Aplicar e marcar como conferido</button> <button class="btn sec no">Recusar</button><div class="r"></div></div>`; }).join('') : msg('info', 'Nenhum pedido aguardando.')}`);
+  $app.querySelectorAll('.cartao[data-id]').forEach((c) => {
+    const g = data.find((x) => String(x.id) === c.dataset.id);
+    const val = (sel) => c.querySelector(sel).value.trim() || null;
+    const fechar = async (status) => {
+      const { error } = await sb.from('drt_correcao').update({ status, resposta: val('.r2'), resolvido_em: new Date().toISOString(), resolvido_por: S.user.id }).eq('id', g.id);
+      return error;
+    };
+    c.querySelector('button.ok').onclick = async () => {
+      c.querySelectorAll('button').forEach((b) => (b.disabled = true));
+      const reg = { numero: val('.n'), tipo: val('.t'), funcoes: val('.f'), data_emissao: val('.d'), validado: true };
+      const nota = `conferido pela secretaria em ${dataBR(hoje())} (pedido ${g.id})`;
+      let r;
+      if (g.drt_numero_id) r = await sb.from('drt_numero').update({ ...reg, observacao: nota }).eq('id', g.drt_numero_id);
+      else r = await sb.from('drt_numero').insert({ ...reg, pessoa_id: g.pessoa_id, fonte: 'App (associado)', observacao: nota });
+      const e2 = r.error || (await fechar('aplicado'));
+      c.querySelector('.r').innerHTML = e2 ? erro(e2) : msg('ok', 'Aplicado. DRT conferido.');
+      if (e2) c.querySelectorAll('button').forEach((b) => (b.disabled = false));
+    };
+    c.querySelector('button.no').onclick = async () => {
+      if (!val('.r2')) { c.querySelector('.r').innerHTML = msg('erro', 'Escreva uma resposta para a pessoa antes de recusar.'); return; }
+      c.querySelectorAll('button').forEach((b) => (b.disabled = true));
+      const e2 = await fechar('recusado');
+      c.querySelector('.r').innerHTML = e2 ? erro(e2) : msg('ok', 'Recusado. A pessoa vê sua resposta.');
+    };
+  });
 }
 
 function carteirinhaHTML(p, sit, drt) {
@@ -504,6 +619,7 @@ async function rotear() {
     if (h === '/equipe') return telaEquipe();
     if (h.startsWith('/pessoa/')) return telaPessoa(decodeURIComponent(h.slice(8)));
     if (h === '/pagamentos') return telaPagamentos();
+    if (h === '/drt') return telaDrt();
     if (h === '/diretoria') return telaDiretoria();
     render(msg('erro', 'Página não encontrada.'));
   } catch (e) { render(erro(e)); }
