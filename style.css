@@ -122,3 +122,12 @@ a.btn.sec{background:#fff;color:var(--roxo-700);border:1.5px solid var(--roxo-10
 .cartao .tag{display:inline-block;background:var(--roxo-50);color:var(--roxo-800);font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px}
 .cartao .tag.ok{background:var(--ok-bg);color:var(--ok)}
 .drtform{margin-top:12px;padding-top:12px;border-top:1px dashed var(--roxo-100)}
+/* Associe-se (pend. 4) */
+.associe{max-width:760px;margin:0 auto}
+.opcoes{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+label.opcao{display:flex;gap:10px;align-items:flex-start;font-weight:500;cursor:pointer;margin:8px 0}
+label.opcao input{width:auto;margin-top:3px;flex:0 0 auto}
+.produto.escolha{cursor:pointer}.produto.escolha input{position:absolute;opacity:0;pointer-events:none}
+details.termos{background:var(--roxo-50);border-radius:12px;padding:10px 14px;margin-bottom:10px;font-size:14px}
+details.termos summary{cursor:pointer;font-weight:700;color:var(--roxo-800)}
+@media (max-width:560px){.associe .produtos{grid-template-columns:1fr}}
