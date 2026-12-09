@@ -8,5 +8,6 @@ App estático (HTML + JS) sobre o Supabase `sated-associados`. Não contém dado
 - `#/equipe`, `#/pessoa/<id>` busca e ficha (secretaria/tesouraria/admin)
 - `#/pagamentos` conferência de comprovantes (tesouraria/admin)
 - `#/diretoria` lista sem CPF e sem contatos
+- `comprovantes.html` Busca de Comprovantes (página interna; só e-mails da lista `comprovantes_convidados`, admin e tesouraria). Sem CPF; os dados vêm da tabela `comprovantes_busca`.
 
 Publicação: GitHub Pages, servindo a raiz do branch `main`.
