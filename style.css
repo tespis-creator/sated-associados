@@ -138,3 +138,18 @@ details.termos summary{cursor:pointer;font-weight:700;color:var(--roxo-800)}
 .quadro .num { font-size: 26px; font-weight: 800; margin: 6px 0 4px; }
 .quadro .suave { font-size: 13px; line-height: 1.35; }
 .cartao.destaque { border-left: 6px solid #ffc81e; }
+
+/* pagamento em fases e carteirinha temporária */
+ol.passos { list-style: none; display: flex; gap: 8px; padding: 0; margin: 0 0 14px; flex-wrap: wrap; }
+ol.passos li { flex: 1; min-width: 140px; padding: 8px 12px; border-radius: 10px; background: #efedf3; color: #5b566a; font-weight: 600; font-size: 14px; }
+ol.passos li span { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #fff; margin-right: 8px; font-size: 12px; }
+ol.passos li.atual { background: var(--roxo, #4f1d87); color: #fff; }
+ol.passos li.atual span { color: var(--roxo, #4f1d87); }
+ol.passos li.feito { background: var(--ok-bg); color: var(--ok); }
+.paguei { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #e6e0ef; }
+.paguei .btn { min-width: 180px; }
+.s-Temporária { background: #ffc81e; color: #2a0f4a; }
+.s-Suspensa { background: #fde2e2; color: #9b1c1c; }
+.s-Aguardando-pagamento { background: #efedf3; color: #5b566a; }
+.carteirinha .aguarda { color: #ffd447; font-weight: 600; margin-left: 6px; }
+.conf-sim { color: var(--ok); font-weight: 700; } .conf-nao { color: #9b1c1c; font-weight: 700; } .conf-sem_data { color: #8a6d00; font-weight: 700; }

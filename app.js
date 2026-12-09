@@ -13,6 +13,12 @@ const dataBR = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/')
 const moeda = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
 const selo = (s) => `<span class="selo s-${esc(String(s || '').replace(/ /g, '-'))}">${esc(s || '—')}</span>`;
 const msg = (tipo, t) => `<div class="msg ${tipo}">${esc(t)}</div>`;
+function cpfValido(c) {
+  c = c.replace(/\D/g, '');
+  if (c.length !== 11 || /^(\d)\1{10}$/.test(c)) return false;
+  const dv = (n) => { let s = 0; for (let i = 0; i < n; i++) s += +c[i] * (n + 1 - i); const r = s % 11; return r < 2 ? 0 : 11 - r; };
+  return dv(9) === +c[9] && dv(10) === +c[10];
+};
 const hoje = () => new Date().toISOString().slice(0, 10);
 const ehEquipe = () => ['admin', 'secretaria', 'tesouraria', 'diretoria'].includes(S.papel);
 const podeVerTodos = () => ['admin', 'secretaria', 'tesouraria'].includes(S.papel);
@@ -39,11 +45,103 @@ function pixPayload(chave, valor, txid = '***', nome = 'SATED PR', cidade = 'CUR
   return s + crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
+// ---------- pagamento em fases: plano → pagar → avisar que pagou (decisão 09/12/2026) ----------
+const AVISO_TEMP = 'Esta é uma carteirinha temporária. Ela vale até a tesouraria confirmar o crédito do seu pagamento e, depois disso, passa a normal sozinha.';
+const AVISO_VOTO = 'Para votar em assembleia, o pagamento precisa estar confirmado. A situação de todos os associados é conferida antes do início de cada assembleia. Como a confirmação depende do sistema bancário, que é externo ao SATED, pague com antecedência.';
+const BLOQUEIO_TXT = 'A tesouraria não conseguiu confirmar o seu último pagamento, e a carteirinha está suspensa. Para resolver, escreva para tesouraria@satedpr.org.br.';
+const pagEstado = (k) => { try { return JSON.parse(localStorage.getItem('sated_pag_' + k) || 'null'); } catch { return null; } };
+const pagSalvar = (k, v) => (v ? localStorage.setItem('sated_pag_' + k, JSON.stringify(v)) : localStorage.removeItem('sated_pag_' + k));
+
+function fluxoPagamento(el, o) {
+  const st = pagEstado(o.chave) || { passo: o.inicial ? 'pagar' : 'plano', produto: o.inicial || o.indicados[0] || o.produtos[0].id };
+  const salvar = () => pagSalvar(o.chave, st);
+  const prod = () => o.produtos.find((x) => x.id === st.produto) || o.produtos[0];
+  const ORDEM = ['plano', 'pagar', 'confirmar'];
+  const trilha = () => `<ol class="passos">${['Escolher o plano', 'Pagar', 'Avisar que pagou'].map((t, i) => {
+    const k = ORDEM.indexOf(st.passo); return `<li class="${k > i ? 'feito' : k === i ? 'atual' : ''}"><span>${i + 1}</span>${t}</li>`; }).join('')}</ol>`;
+  const desenhar = () => {
+    const x = prod();
+    if (st.passo === 'plano') {
+      el.innerHTML = trilha() + `<div class="produtos">${o.produtos.map((y) => `<label class="produto escolha${o.indicados.includes(y.id) ? ' indicado' : ''}">
+        ${o.indicados.includes(y.id) ? '<span class="tag">Indicado para você</span>' : ''}
+        <input type="radio" name="fp_plano" value="${y.id}"${y.id === st.produto ? ' checked' : ''}>
+        <div class="pnome">${esc(y.nome)}</div><div class="suave">${esc(y.desc)}</div><div class="preco">${moeda(y.valor)}</div></label>`).join('')}</div>
+        <div style="margin-top:12px"><button class="btn ok" id="fp_seguir">Continuar</button></div>`;
+      el.querySelector('#fp_seguir').onclick = () => { st.produto = el.querySelector('input[name=fp_plano]:checked')?.value || st.produto; st.passo = 'pagar'; st.aberto = false; salvar(); desenhar(); };
+      return;
+    }
+    if (st.passo === 'pagar') {
+      const pix = st.aberto && st.forma === 'pix' && C.pixChave && !x.recorrente ? pixPayload(C.pixChave, x.valor, o.txid) : null;
+      let qrsvg = '';
+      if (pix) { const q = qrcode(0, 'M'); q.addData(pix); q.make(); qrsvg = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); }
+      el.innerHTML = trilha() + `<div class="cartao">
+        <div class="linha"><div><div class="suave">Plano</div><b>${esc(x.nome)}</b> · ${moeda(x.valor)}</div>
+          <div style="text-align:right"><button class="btn sec" id="fp_trocar">Trocar de plano</button></div></div>
+        ${st.aberto ? msg('info', `Aguardando pagamento${st.forma === 'pix' ? ' pelo Pix' : ' no PagBank'}. Quando terminar, volte aqui e toque em "Já paguei".`) : '<p>Escolha como pagar. O PagBank abre em outra aba e esta página fica esperando você voltar.</p>'}
+        <div class="drtacoes">
+          <a class="btn ${st.aberto ? 'sec' : 'ok'}" id="fp_pagbank" href="${x.link}" target="_blank" rel="noopener">${x.recorrente ? 'Assinar no PagBank' : 'Pagar no PagBank'}</a>
+          ${C.pixChave && !x.recorrente ? '<button class="btn sec" id="fp_pix">Pagar com Pix</button>' : ''}
+        </div>
+        ${pix ? `<div class="pixcard" style="margin-top:12px"><div class="qrpix">${qrsvg}</div><div>
+          <p class="suave">Leia o QR code no app do seu banco ou copie o código. Chave Pix: <b>${esc(C.pixChaveExibir || C.pixChave)}</b> (SATED/PR).</p>
+          <textarea readonly rows="3">${esc(pix)}</textarea><button class="btn" id="fp_copia">Copiar código Pix</button></div></div>` : ''}
+        <p class="suave">No PagBank dá para pagar com cartão (em até 18x), Pix, débito ou boleto.${x.recorrente ? ' A opção automática é só no cartão de crédito e pode ser cancelada quando quiser.' : ''}</p>
+        <div class="paguei"><button class="btn ${st.aberto ? 'ok' : 'sec'}" id="fp_paguei">Já paguei</button></div></div>`;
+      el.querySelector('#fp_trocar').onclick = () => { st.passo = 'plano'; salvar(); desenhar(); };
+      el.querySelector('#fp_pagbank').onclick = () => { st.aberto = true; st.forma = 'pagbank'; salvar(); setTimeout(desenhar, 400); };
+      const bp = el.querySelector('#fp_pix'); if (bp) bp.onclick = () => { st.aberto = true; st.forma = 'pix'; salvar(); desenhar(); };
+      const bc = el.querySelector('#fp_copia'); if (bc) bc.onclick = async () => { await navigator.clipboard.writeText(pix).catch(() => {}); bc.textContent = 'Copiado!'; };
+      el.querySelector('#fp_paguei').onclick = () => { st.passo = 'confirmar'; st.forma = st.forma || 'pagbank'; salvar(); desenhar(); };
+      return;
+    }
+    el.innerHTML = trilha() + `<div class="cartao"><form id="fp_form" novalidate>
+      <p><b>${esc(x.nome)}</b> · ${moeda(x.valor)} · ${st.forma === 'pix' ? 'Pix' : 'PagBank'}</p>
+      <div class="opcoes" role="radiogroup">
+        <label class="opcao"><input type="radio" name="fp_quem" value="eu" checked> Eu mesmo(a) paguei</label>
+        <label class="opcao"><input type="radio" name="fp_quem" value="outra"> Outra pessoa pagou por mim</label>
+      </div>
+      <div id="fp_outra" hidden><label for="fp_nome">Nome de quem pagou *</label><input id="fp_nome" maxlength="150"></div>
+      <div class="linha"><div><label for="fp_data">Data do pagamento</label><input id="fp_data" type="date" max="${hoje()}" value="${hoje()}"></div></div>
+      <label for="fp_arq">Comprovante (imagem ou PDF) <span id="fp_obr" class="suave">· opcional</span></label><input id="fp_arq" type="file" accept="image/*,application/pdf">
+      <div class="drtacoes" style="margin-top:12px"><button class="btn ok" type="submit">Confirmar pagamento</button><button class="btn sec" type="button" id="fp_voltar">Voltar</button></div>
+      <div id="fp_r"></div></form></div>`;
+    const quem = () => el.querySelector('input[name=fp_quem]:checked').value;
+    el.querySelectorAll('input[name=fp_quem]').forEach((r) => (r.onchange = () => {
+      el.querySelector('#fp_outra').hidden = quem() !== 'outra';
+      el.querySelector('#fp_obr').textContent = quem() === 'outra' ? '· obrigatório' : '· opcional';
+    }));
+    el.querySelector('#fp_voltar').onclick = () => { st.passo = 'pagar'; salvar(); desenhar(); };
+    el.querySelector('#fp_form').onsubmit = async (e) => {
+      e.preventDefault();
+      const out = el.querySelector('#fp_r'); const btn = e.target.querySelector('button[type=submit]');
+      const f = el.querySelector('#fp_arq').files[0]; const nome = el.querySelector('#fp_nome').value.trim(); const data = el.querySelector('#fp_data').value;
+      if (quem() === 'outra' && (!nome || !f)) return (out.innerHTML = msg('erro', 'Quando outra pessoa paga, informe o nome dela e envie o comprovante.'));
+      if (!data) return (out.innerHTML = msg('erro', 'Informe a data do pagamento.'));
+      if (f && f.size > 8 * 1024 * 1024) return (out.innerHTML = msg('erro', 'O comprovante tem mais de 8 MB.'));
+      btn.disabled = true; out.innerHTML = '';
+      try {
+        let path = null;
+        if (f) {
+          const ext = (f.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
+          path = `${o.pasta}/${Date.now()}.${ext}`;
+          const up = await sb.storage.from('comprovantes').upload(path, f, { contentType: f.type });
+          if (up.error) throw up.error;
+        }
+        const { error } = await o.informar({ produto: x.id, forma: st.forma, quem_pagou: quem(), pagador_nome: nome || null, data, comprovante_path: path });
+        if (error) throw error;
+        pagSalvar(o.chave, null);
+        o.feito();
+      } catch (err) { btn.disabled = false; out.innerHTML = msg('erro', err?.message || String(err)); }
+    };
+  };
+  desenhar();
+}
+
 function montarNav() {
   const l = [];
   if (S.user) {
     if (S.pessoa) l.push('<a href="#/minha">Minha associação</a>');
-    if (podeVerTodos()) l.push('<a href="#/equipe">Pessoas</a>', '<a href="#/inscricoes">Inscrições</a>', '<a href="#/drt">Conferir DRT</a>');
+    if (podeVerTodos()) l.push('<a href="#/equipe">Pessoas</a>', '<a href="#/inscricoes">Inscrições</a>', '<a href="#/drt">Conferir DRT</a>', '<a href="#/trocas">Trocar e-mail</a>');
     if (ehTesouraria()) l.push('<a href="#/pagamentos">Pagamentos</a>');
     if (ehEquipe()) l.push('<a href="#/diretoria">Lista da diretoria</a>');
     l.push('<button id="sair">Sair</button>');
@@ -82,6 +180,7 @@ function telaLogin() {
       <form id="f"><label for="em">E-mail</label><input id="em" type="email" required autocomplete="email" placeholder="seu@email.com">
       <button class="btn" type="submit" style="width:100%">Enviar link de acesso</button></form>
       <div id="r"></div>
+      <p class="suave" style="margin-top:14px"><a href="#/nao-sei-email">Não sei qual e-mail está no meu cadastro</a></p>
     </div>
   </div>`);
   if (S.erroLink) { document.getElementById('r').innerHTML = msg('info', S.erroLink); S.erroLink = null; }
@@ -132,8 +231,17 @@ async function telaMinha() {
   ]);
   const { data: pedDrt } = await sb.from('drt_correcao').select('*').eq('pessoa_id', p.id).order('criado_em', { ascending: false });
   const { data: amigo } = await sb.from('amigos_sated').select('*').eq('pessoa_id', p.id).maybeSingle();
+  const [{ data: est }, { data: infs }] = await Promise.all([
+    sb.rpc('estado_temporaria', { pid: p.id }),
+    sb.from('v_pagamento_informado').select('*').eq('pessoa_id', p.id).eq('estado', 'aberto').order('criado_em', { ascending: false }).limit(1),
+  ]);
   const drtCart = (i) => (amigo ? { amigo: true } : drt?.[i]);
-  const ativo = sit?.situacao === 'Em dia';
+  const emDia = sit?.situacao === 'Em dia';
+  const temp = !emDia && est === 'temporaria';
+  const bloq = !emDia && est === 'bloqueado';
+  const ativo = emDia || temp;
+  const sitCart = temp ? { ...sit, situacao: 'Temporária', temporaria: true } : sit;
+  const inf = infs?.[0];
   render(`
   <h1>Olá, ${esc(p.nome_social || p.nome_artistico || p.nome)}</h1>
   <div class="cartao"><div class="linha">
@@ -142,13 +250,16 @@ async function telaMinha() {
     ${amigo ? '' : `<div><div class="suave">DRT</div><b>${esc(drt?.[0]?.numero || '—')}</b></div>`}
   </div>
   ${sit?.situacao === 'Inadimplente' ? msg('info', 'Sua associação venceu há menos de 90 dias. Para voltar a ficar em dia, basta pagar a mensalidade.') : ''}
-  ${sit?.situacao === 'Inativo' ? msg('info', 'Sua associação venceu há mais de 90 dias. Para voltar, é preciso pagar a reassociação e a mensalidade ou anuidade.') : ''}
+  ${sit?.situacao === 'Inativo' && !temp && !bloq ? msg('info', 'Sua associação venceu há mais de 90 dias. Para voltar, é preciso pagar a reassociação e a mensalidade ou anuidade.') : ''}
+  ${temp ? msg('ok', 'Recebemos o aviso do seu pagamento. Você já tem uma carteirinha temporária, que vale até a tesouraria confirmar o crédito.') : ''}
+  ${bloq ? msg('erro', BLOQUEIO_TXT) : ''}
   </div>
   <div id="meudrt">${drtHTML(drt, pedDrt)}</div>
   <h2>Carteirinha digital</h2>
   ${ativo && !amigo && drt?.length > 1 ? `<div style="text-align:center;margin-bottom:12px"><label for="seldrt">Qual DRT mostrar?</label>
      <select id="seldrt" style="max-width:420px">${drt.map((d, i) => `<option value="${i}">${esc(d.numero || 'sem número')} · ${esc(d.tipo || '')} · ${esc((d.funcoes || '').slice(0, 50))}</option>`).join('')}</select></div>` : ''}
-  <div id="cart">${ativo ? carteirinhaHTML(p, sit, drtCart(0)) : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia.')}</div>
+  <div id="cart">${ativo ? carteirinhaHTML(p, sitCart, drtCart(0)) : bloq ? msg('erro', 'Carteirinha suspensa até a conferência com a tesouraria.') : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia. Pague abaixo e receba na hora uma carteirinha temporária.')}</div>
+  ${temp ? `<p class="suave" style="text-align:center">${esc(AVISO_TEMP)}</p>` : ''}
   ${ativo ? `<p class="suave" style="text-align:center">Quem ler o QR code vê só seu nome, o DRT mostrado, as funções e a situação.</p>
      <div style="text-align:center;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn ok" id="pdf">Baixar PDF</button>${C.carteirinhaFisica ? '<button class="btn sec" id="pedir">Pedir carteirinha física</button>' : ''}</div>` : ''}
   <div id="rped"></div>
@@ -158,26 +269,9 @@ async function telaMinha() {
   <div class="cartao" id="interesse">${interesseHTML(interesse)}</div>
 
   <h2>Pagar</h2>
-  <div class="produtos">${[...PRODUTOS].sort((a, b) => b.para.includes(sit?.situacao || 'Nunca associado') - a.para.includes(sit?.situacao || 'Nunca associado')).map((x) => `<div class="produto${x.para.includes(sit?.situacao || 'Nunca associado') ? ' indicado' : ''}">
-    ${x.para.includes(sit?.situacao || 'Nunca associado') ? '<span class="tag">Indicado para você</span>' : ''}
-    <div class="pnome">${esc(x.nome)}</div><div class="suave">${esc(x.desc)}</div>
-    <div class="preco">${moeda(x.valor)}</div>
-    <a class="btn ${x.para.includes(sit?.situacao || 'Nunca associado') ? 'ok' : 'sec'}" href="${x.link}" target="_blank" rel="noopener">${x.recorrente ? 'Assinar no PagBank' : 'Pagar no PagBank'}</a>
-    ${C.pixChave && !x.recorrente ? `<button class="btn sec pix" data-p="${x.id}">Pagar com Pix</button>` : ''}
-  </div>`).join('')}</div>
-  <div id="pixbox"></div>
-  <p class="suave">No PagBank dá para pagar com cartão (em até 18x), Pix, débito ou boleto. As opções automáticas são só no cartão de crédito e podem ser canceladas a qualquer momento. Depois de pagar, envie o comprovante abaixo para a tesouraria conferir.</p>
-
-  <h2>Enviar comprovante de pagamento</h2>
-  <div class="cartao"><form id="fc">
-    <div class="linha">
-      <div><label>O que você pagou</label><select id="ct">${PRODUTOS.map((x) => `<option value="${x.id}"${x.para.includes(sit?.situacao || 'Nunca associado') && ['mensal', 'rmensal'].includes(x.id) ? ' selected' : ''}>${esc(x.nome)} · ${moeda(x.valor)}</option>`).join('')}</select></div>
-      <div><label>Data do pagamento</label><input id="cd" type="date" required max="${hoje()}" value="${hoje()}"></div>
-    </div>
-    <label>Comprovante (imagem ou PDF)</label><input id="cf" type="file" accept="image/*,application/pdf" required>
-    <button class="btn" type="submit">Enviar</button>
-    <p class="suave">A tesouraria confere e confirma. Até lá, o pagamento aparece como "aguardando".</p>
-  </form><div id="rc"></div></div>
+  ${temp ? `<div class="cartao">${msg('info', inf ? `Você avisou o pagamento de ${PRODUTOS.find((x) => x.id === inf.produto)?.nome || 'associação'} em ${dataBR(inf.criado_em)}. Ele está em conferência pela tesouraria.` : 'Você avisou um pagamento, que está em conferência pela tesouraria.')}<p class="suave">${esc(AVISO_VOTO)}</p></div>`
+    : bloq ? `<div class="cartao">${msg('erro', BLOQUEIO_TXT)}<p><a class="btn" href="mailto:tesouraria@satedpr.org.br?subject=${encodeURIComponent('Pagamento não confirmado – ' + p.id)}">Escrever para a tesouraria</a></p></div>`
+    : '<div id="fluxo"></div>'}
 
   <h2>Meus pagamentos</h2>
   <div class="cartao">${tabelaPagamentos(pags, false)}</div>
@@ -191,11 +285,11 @@ async function telaMinha() {
   </div><p class="suave">Para corrigir algum dado, fale com a secretaria.</p></div>`);
 
   const sel = document.getElementById('seldrt');
-  if (sel) sel.onchange = () => { document.getElementById('cart').innerHTML = carteirinhaHTML(p, sit, drt[+sel.value]); };
+  if (sel) sel.onchange = () => { document.getElementById('cart').innerHTML = carteirinhaHTML(p, sitCart, drt[+sel.value]); };
   const bpdf = document.getElementById('pdf');
   if (bpdf) bpdf.onclick = async () => {
     bpdf.disabled = true;
-    try { await baixarPDF(p, sit, drtCart(sel ? +sel.value : 0)); } catch (e) { document.getElementById('rped').innerHTML = erro(e); }
+    try { await baixarPDF(p, sitCart, drtCart(sel ? +sel.value : 0)); } catch (e) { document.getElementById('rped').innerHTML = erro(e); }
     bpdf.disabled = false;
   };
   const bp = document.getElementById('pedir');
@@ -206,42 +300,15 @@ async function telaMinha() {
   };
   ligarInteresse(p);
   ligarDrt(p, drt);
-  document.querySelectorAll('button.pix').forEach((b) => { b.onclick = () => {
-    const x = PRODUTOS.find((y) => y.id === b.dataset.p);
-    const code = pixPayload(C.pixChave, x.valor, p.id);
-    const qr = qrcode(0, 'M'); qr.addData(code); qr.make();
-    document.getElementById('pixbox').innerHTML = `<div class="cartao pixcard"><div class="qrpix">${qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true })}</div>
-      <div><h3 style="margin:0 0 4px">Pix · ${esc(x.nome)} · ${moeda(x.valor)}</h3>
-      <p class="suave">Leia o QR code no app do seu banco ou copie o código abaixo. Chave Pix: <b>${esc(C.pixChaveExibir || C.pixChave)}</b> (SATED/PR).</p>
-      <textarea readonly rows="3" id="pixcode">${esc(code)}</textarea>
-      <button class="btn" id="copiapix">Copiar código Pix</button>
-      <p class="suave">Depois de pagar, envie o comprovante logo abaixo.</p></div></div>`;
-    document.getElementById('ct').value = x.id;
-    document.getElementById('copiapix').onclick = async () => { await navigator.clipboard.writeText(code).catch(() => {}); document.getElementById('copiapix').textContent = 'Copiado!'; };
-    document.getElementById('pixbox').scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }; });
-  document.getElementById('fc').onsubmit = async (e) => {
-    e.preventDefault();
-    const btn = e.target.querySelector('button'); btn.disabled = true;
-    const out = document.getElementById('rc');
-    try {
-      const f = document.getElementById('cf').files[0];
-      if (f.size > 8 * 1024 * 1024) throw new Error('arquivo maior que 8 MB');
-      const ext = (f.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const path = `${p.id}/${Date.now()}.${ext}`;
-      const up = await sb.storage.from('comprovantes').upload(path, f, { contentType: f.type });
-      if (up.error) throw up.error;
-      const prod = PRODUTOS.find((x) => x.id === document.getElementById('ct').value);
-      const { error } = await sb.from('pagamentos').insert(prod.linhas.map(([tipo, valor]) => ({
-        pessoa_id: p.id, data: document.getElementById('cd').value, valor,
-        tipo, qtd: 1, status: 'aguardando', comprovante_path: path, fonte: 'App (associado) · ' + prod.nome,
-      })));
-      if (error) throw error;
-      out.innerHTML = msg('ok', 'Comprovante enviado. A tesouraria vai conferir.');
-      e.target.reset();
-    } catch (err) { out.innerHTML = erro(err); }
-    btn.disabled = false;
-  };
+  const fl = document.getElementById('fluxo');
+  if (fl) {
+    const situ = sit?.situacao || 'Nunca associado';
+    fluxoPagamento(fl, {
+      chave: p.id, produtos: PRODUTOS, indicados: PRODUTOS.filter((x) => x.para.includes(situ)).map((x) => x.id), txid: p.id, pasta: p.id,
+      informar: (d) => sb.rpc('informar_pagamento', { d }),
+      feito: () => telaMinha(),
+    });
+  }
 }
 
 // ---------- conferência de DRT pelo associado (pend. 13) ----------
@@ -357,8 +424,8 @@ async function telaDrt() {
   });
 }
 
-function carteirinhaHTML(p, sit, drt) {
-  const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
+function carteirinhaHTML(p, sit, drt, extra = {}) {
+  const url = extra.url || `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
   const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
   return `<div class="carteirinha">
     <div class="topo">SATED/PR<small>Associado(a)</small></div>
@@ -367,9 +434,9 @@ function carteirinhaHTML(p, sit, drt) {
       ${p.nome_artistico ? `<div class="suave">${esc(p.nome_social || p.nome)}</div>` : ''}
       ${drt?.amigo ? '<div style="margin-top:8px"></div>' : `<div style="margin-top:8px">DRT <b>${esc(drt?.numero || '—')}</b>${drt?.tipo ? ` <span class="suave">· ${esc(drt.tipo)}</span>` : ''}</div>`}
       ${drt?.funcoes ? `<div class="suave" style="font-size:13px">${esc(drt.funcoes)}</div>` : ''}
-      <div>${selo(sit.situacao)} até <b>${dataBR(sit.valido_ate)}</b></div>
+      <div>${sit.temporaria ? `${selo('Temporária')} <small class="aguarda">aguardando confirmação</small>` : `${selo(sit.situacao)} até <b>${dataBR(sit.valido_ate)}</b>`}</div>
     </div><div class="qr">${qr.createSvgTag({ cellSize: 3, margin: 0, scalable: true })}</div></div>
-    <div class="rodape">Matrícula ${esc(p.id)} · confira a validade pelo QR code</div></div>`;
+    <div class="rodape">${esc(extra.rodape || `Matrícula ${p.id}`)} · confira a validade pelo QR code</div></div>`;
 }
 
 // ---------- PDF da carteirinha (desenho vetorial, tamanho real 85,6 × 54 mm numa folha A4) ----------
@@ -406,8 +473,11 @@ async function baixarPDF(p, sit, drt) {
   ty += 3.4;
   if (drt?.funcoes) { doc.setFont('helvetica', 'normal'); doc.setFontSize(5.8); doc.setTextColor(225, 215, 240); const f = doc.splitTextToSize(drt.funcoes, larg).slice(0, 2); doc.text(f, x + 5, ty); ty += f.length * 2.6; }
   doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(255);
+  if (sit?.temporaria) { doc.text('Temporária · ', x + 5, y + H - 11); const wt = doc.getTextWidth('Temporária · '); doc.setTextColor(...AMARELO_CLARO); doc.text('aguardando confirmação', x + 5 + wt, y + H - 11); }
+  else {
   doc.text(`${sit?.situacao || ''} até `, x + 5, y + H - 11);
   const ws = doc.getTextWidth(`${sit?.situacao || ''} até `); doc.setTextColor(...AMARELO_CLARO); doc.text(dataBR(sit?.valido_ate), x + 5 + ws, y + H - 11);
+  }
   // QR
   const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
   const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
@@ -465,20 +535,33 @@ function ligarInteresse(p) {
   };
 }
 
-async function telaVerificar(token, drtId) {
-  render('<p class="carregando">Conferindo…</p>');
-  const ok = /^[0-9a-f-]{36}$/i.test(token);
-  const { data, error } = ok ? await sb.rpc('verificar_carteirinha_drt', { t: token, d: /^\d+$/.test(drtId || '') ? +drtId : null }) : { data: [] };
-  if (error) return render(erro(error));
-  const r = data?.[0];
-  if (!r) return render(`<div class="cartao">${msg('erro', 'Carteirinha não encontrada.')}</div>`);
-  render(`<div class="cartao" style="max-width:460px;margin:0 auto;text-align:center">
+function quadroVerificacao(r) {
+  const extra = r.situacao === 'Temporária' ? msg('info', 'Pagamento informado e em confirmação pela tesouraria do SATED/PR. Carteirinha temporária.')
+    : r.situacao === 'Suspensa' ? msg('erro', 'Carteirinha suspensa: o pagamento não foi confirmado pela tesouraria.') : '';
+  return `<div class="cartao" style="max-width:460px;margin:0 auto;text-align:center">
     <div class="suave">Verificação de carteirinha · SATED/PR</div>
     <h1 style="margin-top:8px">${esc(r.nome_artistico || r.nome)}</h1>
     ${r.nome_artistico ? `<div class="suave">${esc(r.nome)}</div>` : ''}
     ${r.amigo ? '' : `<p>DRT <b>${esc(r.drt || '—')}</b>${r.tipo ? ` · ${esc(r.tipo)}` : ''}</p>${r.funcoes ? `<p class="suave">${esc(r.funcoes)}</p>` : ''}`}
-    <p style="font-size:20px">${selo(r.situacao)}</p>
-    <p class="suave">Válido até ${dataBR(r.valido_ate)} · consultado em ${dataBR(r.data_referencia)}</p></div>`);
+    <p style="font-size:20px">${selo(r.situacao)}</p>${extra}
+    <p class="suave">${r.valido_ate ? `Válido até ${dataBR(r.valido_ate)} · ` : ''}consultado em ${dataBR(r.data_referencia)}</p></div>`;
+}
+async function telaVerificar(token, drtId) {
+  render('<p class="carregando">Conferindo…</p>');
+  const ok = /^[0-9a-f-]{36}$/i.test(token);
+  const { data, error } = ok ? await sb.rpc('verificar_carteirinha_v3', { t: token, d: /^\d+$/.test(drtId || '') ? +drtId : null }) : { data: [] };
+  if (error) return render(erro(error));
+  const r = data?.[0];
+  if (!r) return render(`<div class="cartao">${msg('erro', 'Carteirinha não encontrada.')}</div>`);
+  render(quadroVerificacao(r));
+}
+async function telaVerificarInscricao(q) {
+  render('<p class="carregando">Conferindo…</p>');
+  const { data, error } = /^[0-9a-f-]{36}$/i.test(q) ? await sb.rpc('verificar_inscricao', { q }) : { data: [] };
+  if (error) return render(erro(error));
+  const r = data?.[0];
+  if (!r) return render(`<div class="cartao">${msg('erro', 'Carteirinha não encontrada.')}</div>`);
+  render(quadroVerificacao({ ...r, tipo: r.drt ? tipoPorNumero(r.drt) : null, amigo: !r.drt }));
 }
 
 function tabelaPagamentos(pags, comPessoa) {
@@ -595,12 +678,28 @@ const v = (id) => document.getElementById(id).value.trim();
 
 async function telaPagamentos() {
   if (!ehTesouraria()) return render(msg('erro', 'Acesso restrito à tesouraria.'));
-  const { data, error } = await sb.from('pagamentos').select('*, pessoas(nome)').eq('status', 'aguardando').order('criado_em');
+  const [{ data, error }, { data: tmp }] = await Promise.all([
+    sb.from('pagamentos').select('*, pessoas(nome)').eq('status', 'aguardando').order('criado_em'),
+    sb.from('v_pagamento_informado').select('*').eq('estado', 'aberto').neq('situacao_pag', 'confirmado').order('prazo_ate'),
+  ]);
   if (error) return render(erro(error));
-  render(`<h1>Comprovantes aguardando conferência</h1>
+  const pids = [...new Set((tmp || []).map((t) => t.pessoa_id).filter(Boolean))];
+  const { data: nomes } = pids.length ? await sb.from('pessoas').select('id,nome').in('id', pids) : { data: [] };
+  const nomeDe = Object.fromEntries((nomes || []).map((x) => [x.id, x.nome]));
+  const vencido = (t) => t.situacao_pag === 'recusado' || t.prazo_ate < hoje();
+  render(`<h1>Carteirinhas temporárias</h1>
+  <p class="suave">Quem avisou pelo site que pagou recebe na hora uma carteirinha temporária. O prazo interno para conferir é de 10 dias úteis (a pessoa não vê o prazo). Passado o prazo sem confirmação, ou se o pagamento for recusado, a carteirinha fica suspensa até a pessoa falar com a tesouraria. Para confirmar, use a lista de comprovantes logo abaixo.</p>
+  ${(tmp || []).length ? `<div class="cartao"><table><thead><tr><th>Quem</th><th>Plano</th><th>Como pagou</th><th>Conferir até</th><th>Situação</th><th></th></tr></thead><tbody>
+    ${tmp.map((t) => `<tr data-tid="${t.id}" data-prazo="${t.prazo_ate}"><td>${t.pessoa_id ? `<a href="#/pessoa/${esc(t.pessoa_id)}">${esc(nomeDe[t.pessoa_id] || t.pessoa_id)}</a>` : `Inscrição nº ${t.inscricao_id} <span class="suave">(aprovar em Inscrições)</span>`}</td>
+      <td>${esc(PRODUTOS.find((x) => x.id === t.produto)?.nome || t.produto)} · ${moeda(t.valor)}</td>
+      <td>${t.forma === 'pix' ? 'Pix' : 'PagBank'} · ${dataBR(t.data)}${t.quem_pagou === 'outra' ? `<div class="suave">pago por ${esc(t.pagador_nome)}</div>` : ''}</td>
+      <td>${dataBR(t.prazo_ate)}</td>
+      <td>${vencido(t) ? `<span class="selo s-Suspensa">${t.situacao_pag === 'recusado' ? 'Recusado' : 'Prazo vencido'} · suspensa</span>` : '<span class="selo s-Temporária">Temporária</span>'}</td>
+      <td style="white-space:nowrap"><button class="btn sec estender">+10 dias úteis</button> <button class="btn sec encerrar" title="Tira a marca de temporária ou de suspensa. Use depois de resolver com a pessoa.">Encerrar</button><div class="r"></div></td></tr>`).join('')}</tbody></table></div>` : msg('info', 'Nenhuma carteirinha temporária em aberto.')}
+  <h1>Comprovantes aguardando conferência</h1>
   ${data.length ? data.map((g) => `<div class="cartao" data-id="${g.id}">
     <div class="linha"><div><b><a href="#/pessoa/${esc(g.pessoa_id)}">${esc(g.pessoas?.nome || g.pessoa_id)}</a></b><div class="suave">enviado em ${dataBR(g.criado_em)}</div></div>
-    <div>${esc(g.tipo)} · ${moeda(g.valor)}<div class="suave">pago em ${dataBR(g.data)}</div></div>
+    <div>${esc(g.tipo)} · ${moeda(g.valor)}<div class="suave">pago em ${dataBR(g.data)}</div>${g.fonte ? `<div class="suave">${esc(g.fonte)}</div>` : ''}</div>
     <div>${g.comprovante_path ? `<button class="btn sec ver" data-path="${esc(g.comprovante_path)}">Ver comprovante</button>` : '<span class="suave">sem arquivo</span>'}</div></div>
     <div class="linha"><div><label>Nº do lançamento (tesouraria)</label><input class="lc" value="${esc(g.lc || '')}"></div></div>
     <button class="btn ok">Confirmar</button> <button class="btn sec no">Recusar</button><div class="r"></div></div>`).join('') : msg('info', 'Nenhum comprovante aguardando.')}`);
@@ -609,6 +708,25 @@ async function telaPagamentos() {
     if (error) return alert(error.message);
     window.open(data.signedUrl, '_blank', 'noopener');
   }));
+  const diasUteis = (d, n) => { const x = new Date(d + 'T12:00:00'); while (n > 0) { x.setDate(x.getDate() + 1); if (x.getDay() % 6) n--; } return x.toISOString().slice(0, 10); };
+  $app.querySelectorAll('tr[data-tid]').forEach((tr) => {
+    const id = +tr.dataset.tid; const out = tr.querySelector('.r');
+    tr.querySelector('.estender').onclick = async (ev) => {
+      ev.target.disabled = true;
+      const base = tr.dataset.prazo > hoje() ? tr.dataset.prazo : hoje();
+      const { error } = await sb.from('pagamento_informado').update({ prazo_ate: diasUteis(base, 10) }).eq('id', id);
+      if (error) { ev.target.disabled = false; return (out.innerHTML = erro(error)); }
+      telaPagamentos();
+    };
+    tr.querySelector('.encerrar').onclick = async (ev) => {
+      const obs = prompt('Por que encerrar? (fica no registro interno)');
+      if (obs === null) return;
+      ev.target.disabled = true;
+      const { error } = await sb.from('pagamento_informado').update({ estado: 'encerrado', observacao: obs || null, resolvido_em: new Date().toISOString(), resolvido_por: S.user.id }).eq('id', id);
+      if (error) { ev.target.disabled = false; return (out.innerHTML = erro(error)); }
+      telaPagamentos();
+    };
+  });
   $app.querySelectorAll('.cartao[data-id]').forEach((c) => {
     const id = c.dataset.id;
     const atualizar = async (status) => {
@@ -672,6 +790,8 @@ const TERMOS_HTML = `
 
 function telaAssociese() {
   montarNav();
+  const tok = localStorage.getItem('sated_insc');
+  if (tok) return telaAssociseEnviada(tok);
   const planos = PRODUTOS.filter((x) => PLANOS_NOVOS.includes(x.id));
   render(`
   <div class="associe">
@@ -743,12 +863,6 @@ function telaAssociese() {
   document.querySelectorAll('input[name=a_plano]').forEach((r) => (r.onchange = () => {
     document.querySelectorAll('.produto.escolha').forEach((el) => el.classList.toggle('indicado', el.querySelector('input').checked));
   }));
-  const cpfValido = (c) => {
-    c = c.replace(/\D/g, '');
-    if (c.length !== 11 || /^(\d)\1{10}$/.test(c)) return false;
-    const dv = (n) => { let s = 0; for (let i = 0; i < n; i++) s += +c[i] * (n + 1 - i); const r = s % 11; return r < 2 ? 0 : 11 - r; };
-    return dv(9) === +c[9] && dv(10) === +c[10];
-  };
 
   $('fa').onsubmit = async (e) => {
     e.preventDefault();
@@ -772,44 +886,49 @@ function telaAssociese() {
     if (falta.length) return (out.innerHTML = msg('erro', 'Falta preencher: ' + falta.join(', ') + '.'));
     const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
     out.innerHTML = '';
-    const { data: protocolo, error } = await sb.rpc('nova_inscricao', { d });
+    const { data: novo, error } = await sb.rpc('nova_inscricao_v2', { d });
     btn.disabled = false;
     if (error) return (out.innerHTML = msg('erro', error.message || String(error)));
-    telaAssociseEnviada(protocolo, d);
+    localStorage.setItem('sated_insc', novo.token);
+    telaAssociseEnviada(novo.token);
   };
 }
 
-function telaAssociseEnviada(protocolo, d) {
-  const x = PRODUTOS.find((p) => p.id === d.plano) || PRODUTOS[0];
-  const txid = 'INSC' + protocolo;
-  render(`
-  <div class="associe">
-  <div class="cartao">
-    <h1 style="margin-top:0">Ficha recebida!</h1>
-    ${msg('ok', `Protocolo nº ${protocolo}. Guarde este número.`)}
-    <p>Agora é só pagar. Assim que a tesouraria confirmar o pagamento e a secretaria conferir seus dados, a secretaria avisa você. Depois é só entrar no sistema com o e-mail <b>${esc(d.email)}</b> para ver sua carteirinha digital.</p>
-  </div>
+async function telaAssociseEnviada(token) {
+  render('<p class="carregando">Carregando…</p>');
+  const { data: r, error } = await sb.rpc('minha_inscricao', { t: token });
+  if (error) return render(erro(error));
+  if (!r) { localStorage.removeItem('sated_insc'); return telaAssociese(); }
+  const novaFicha = `<p class="suave" style="margin-top:18px">Esta página fica salva neste aparelho. <a href="#/associe-se" id="outra">Fazer outra inscrição</a></p>`;
+  const ligarNova = () => { const a = document.getElementById('outra'); if (a) a.onclick = (e) => { e.preventDefault(); localStorage.removeItem('sated_insc'); telaAssociese(); }; };
+  const drt = r.tem_drt === 'sim' ? { numero: r.drt_numero, funcoes: r.drt_funcoes, tipo: tipoPorNumero(r.drt_numero) } : r.tem_drt === 'nao' ? { amigo: true } : { numero: 'em andamento' };
+  if (Number(r.informado) > 0) {
+    const p = { nome: r.nome, nome_social: r.nome_social, nome_artistico: r.nome_artistico };
+    const url = `${location.origin}${location.pathname}#/vi/${r.token_qr}`;
+    const corpo = r.estado === 'temporaria'
+      ? `${msg('ok', 'Pagamento avisado! Sua carteirinha temporária já está liberada.')}
+         <div id="cart">${carteirinhaHTML(p, { temporaria: true }, drt, { url, rodape: `Inscrição nº ${r.id}` })}</div>
+         <p class="suave" style="text-align:center">${esc(AVISO_TEMP)}</p>
+         <p>Quando a tesouraria confirmar o pagamento e a secretaria conferir seus dados, sua carteirinha definitiva aparece ao entrar no sistema com o seu e-mail.</p>
+         <p class="suave">${esc(AVISO_VOTO)}</p>`
+      : r.estado === 'bloqueado' ? msg('erro', BLOQUEIO_TXT)
+      : `${msg('ok', 'Seu pagamento foi confirmado.')}<p>Entre no sistema com o e-mail da sua ficha para ver sua carteirinha. <a class="btn" href="#/">Entrar</a></p>`;
+    render(`<div class="associe"><h1>Sua inscrição no SATED/PR</h1><div class="cartao">${corpo}</div>${novaFicha}</div>`);
+    return ligarNova();
+  }
+  render(`<div class="associe">
+  <div class="cartao"><h1 style="margin-top:0">Ficha recebida!</h1>
+    ${msg('ok', `Protocolo nº ${r.id}. Agora é só pagar.`)}
+    <p>Assim que você avisar que pagou, sua carteirinha temporária é liberada aqui mesmo.</p></div>
   <h2>Pagamento</h2>
-  <div class="produtos"><div class="produto indicado">
-    <span class="tag">Sua escolha</span>
-    <div class="pnome">${esc(x.nome)}</div><div class="suave">${esc(x.desc)}</div><div class="preco">${moeda(x.valor)}</div>
-    <a class="btn ok" href="${x.link}" target="_blank" rel="noopener">${x.recorrente ? 'Assinar no PagBank' : 'Pagar no PagBank'}</a>
-    ${C.pixChave && !x.recorrente ? '<button class="btn sec" id="pixa">Pagar com Pix</button>' : ''}
-  </div></div>
-  <div id="pixbox"></div>
-  <p class="suave">No PagBank dá para pagar com cartão (em até 18x), Pix, débito ou boleto. Guarde o comprovante: se a tesouraria precisar, ela pede. Quer trocar de plano? <a href="#/associe-se">Volte à ficha</a> só se ainda não pagou.</p>
-  </div>`);
-  const b = document.getElementById('pixa');
-  if (b) b.onclick = () => {
-    const code = pixPayload(C.pixChave, x.valor, txid);
-    const qr = qrcode(0, 'M'); qr.addData(code); qr.make();
-    document.getElementById('pixbox').innerHTML = `<div class="cartao pixcard"><div class="qrpix">${qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true })}</div>
-      <div><h3 style="margin:0 0 4px">Pix · ${esc(x.nome)} · ${moeda(x.valor)}</h3>
-      <p class="suave">Leia o QR code no app do seu banco ou copie o código abaixo. Chave Pix: <b>${esc(C.pixChaveExibir || C.pixChave)}</b> (SATED/PR). Identificação: ${esc(txid)}.</p>
-      <textarea readonly rows="3">${esc(code)}</textarea>
-      <button class="btn" id="copiapix">Copiar código Pix</button></div></div>`;
-    document.getElementById('copiapix').onclick = async () => { await navigator.clipboard.writeText(code).catch(() => {}); document.getElementById('copiapix').textContent = 'Copiado!'; };
-  };
+  <div id="fluxo"></div>${novaFicha}</div>`);
+  ligarNova();
+  fluxoPagamento(document.getElementById('fluxo'), {
+    chave: 'insc' + r.id, produtos: PRODUTOS.filter((x) => PLANOS_NOVOS.includes(x.id)), indicados: [r.plano].filter(Boolean), inicial: r.plano,
+    txid: 'INSC' + r.id, pasta: `inscricoes/${token}`,
+    informar: (d) => sb.rpc('informar_pagamento_inscricao', { t: token, d }),
+    feito: () => telaAssociseEnviada(token),
+  });
 }
 
 // ---------- fila de inscrições (equipe) ----------
@@ -822,6 +941,11 @@ async function telaInscricoes() {
   const cpfs = [...new Set(novas.map((r) => r.cpf))];
   const { data: ja } = cpfs.length ? await sb.from('pessoas').select('id,nome,cpf').in('cpf', cpfs) : { data: [] };
   const porCpf = Object.fromEntries((ja || []).map((p) => [p.cpf, p]));
+  const { data: infs } = novas.length ? await sb.from('pagamento_informado').select('*').in('inscricao_id', novas.map((r) => r.id)) : { data: [] };
+  const infDe = Object.fromEntries((infs || []).map((x) => [x.inscricao_id, x]));
+  const infHTML = (x) => (x ? msg('ok', `Pagamento avisado: ${PRODUTOS.find((y) => y.id === x.produto)?.nome || x.produto} · ${moeda(x.valor)} · ${x.forma === 'pix' ? 'Pix' : 'PagBank'} · pago em ${dataBR(x.data)}${x.quem_pagou === 'outra' ? ` · pago por ${x.pagador_nome}` : ''}. Já tem carteirinha temporária.`)
+    + (x.comprovante_path ? `<button class="btn sec ver" data-path="${esc(x.comprovante_path)}">Ver comprovante</button>` : '')
+    : msg('info', 'Ainda não avisou o pagamento.'));
   const plano = (id) => PRODUTOS.find((x) => x.id === id)?.nome || '—';
   render(`<h1>Inscrições online</h1>
   <p class="suave">Fichas enviadas pela página Associe-se. Ao aprovar, a pessoa entra na base (ou é ligada ao cadastro com o mesmo CPF) e o DRT informado vai para a tela Conferir DRT. A situação só muda quando a tesouraria confirmar o pagamento.</p>
@@ -836,6 +960,7 @@ async function telaInscricoes() {
       <div><div class="suave">DRT</div>${esc(TEM_DRT[r.tem_drt] || r.tem_drt)}${r.drt_numero ? ` · nº ${esc(r.drt_numero)}` : ''}${r.drt_funcoes ? ` · ${esc(r.drt_funcoes)}` : ''}${r.drt_data ? ` · ${dataBR(r.drt_data)}` : ''}</div>
       <div><div class="suave">Plano escolhido</div>${esc(plano(r.plano))} · Pix com identificação INSC${r.id}</div>
       <div><div class="suave">Comunicados</div>${r.aceita_comunicacoes ? 'aceita' : 'não aceita'}</div></div>
+    <div style="margin-top:8px">${infHTML(infDe[r.id])}</div>
     ${porCpf[r.cpf] ? msg('info', `Já existe cadastro com este CPF: ${porCpf[r.cpf].id} · ${porCpf[r.cpf].nome}. Ao aprovar, a ficha é ligada a ele (os dados atuais não são trocados).`) : ''}
     ${ehTesouraria() ? `<div class="drtacoes" style="margin-top:10px"><button class="btn ok aprovar">Aprovar</button>
       <button class="btn sec recusar">Recusar</button><button class="btn sec duplicada">Marcar como duplicada</button></div>` : ''}
@@ -843,6 +968,11 @@ async function telaInscricoes() {
   ${data.length > novas.length ? `<h2>Já resolvidas</h2><div class="cartao"><table><thead><tr><th>Protocolo</th><th>Nome</th><th>Situação</th><th>Cadastro</th><th>Data</th></tr></thead><tbody>
     ${data.filter((r) => r.status !== 'nova').map((r) => `<tr><td>${r.id}</td><td>${esc(r.nome)}</td><td>${esc(r.status)}</td>
       <td>${r.pessoa_id ? `<a href="#/pessoa/${esc(r.pessoa_id)}">${esc(r.pessoa_id)}</a>` : '—'}</td><td>${dataBR(r.resolvido_em || r.criado_em)}</td></tr>`).join('')}</tbody></table></div>` : ''}`);
+  $app.querySelectorAll('button.ver').forEach((b) => (b.onclick = async () => {
+    const { data: u, error: e } = await sb.storage.from('comprovantes').createSignedUrl(b.dataset.path, 300);
+    if (e) return alert(e.message);
+    window.open(u.signedUrl, '_blank', 'noopener');
+  }));
   if (!ehTesouraria()) return;
   document.querySelectorAll('.cartao[data-id]').forEach((el) => {
     const id = +el.dataset.id; const out = el.querySelector('.r');
@@ -867,6 +997,78 @@ async function telaInscricoes() {
   });
 }
 
+function telaNaoSeiEmail() {
+  montarNav();
+  render(`<div class="cartao" style="max-width:560px;margin:0 auto">
+    <h1 style="margin-top:0">Não sei qual e-mail está no meu cadastro</h1>
+    <p class="suave">Informe seu CPF, sua data de nascimento e o e-mail que você quer usar. A equipe do SATED/PR confere os dados e, se estiver tudo certo, troca o e-mail do cadastro e manda o link de acesso para o e-mail novo.</p>
+    <form id="fn" novalidate>
+      <label for="n_cpf">CPF</label><input id="n_cpf" inputmode="numeric" maxlength="14" placeholder="000.000.000-00" required>
+      <label for="n_nasc">Data de nascimento</label><input id="n_nasc" type="date" max="${hoje()}" required>
+      <label for="n_em">E-mail novo</label><input id="n_em" type="email" autocomplete="email" placeholder="seu@email.com" required>
+      <label for="n_em2">Repita o e-mail novo</label><input id="n_em2" type="email" autocomplete="off" required>
+      <button class="btn" type="submit" style="width:100%;margin-top:12px">Enviar pedido</button>
+    </form><div id="nr"></div>
+    <p class="suave" style="margin-top:14px"><a href="#/">Voltar para a entrada</a></p></div>`);
+  document.getElementById('fn').onsubmit = async (e) => {
+    e.preventDefault();
+    const v = (id) => document.getElementById(id).value.trim();
+    const out = document.getElementById('nr');
+    if (!cpfValido(v('n_cpf'))) return (out.innerHTML = msg('erro', 'Confira o CPF.'));
+    if (!v('n_nasc')) return (out.innerHTML = msg('erro', 'Informe a data de nascimento.'));
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v('n_em'))) return (out.innerHTML = msg('erro', 'Confira o e-mail novo.'));
+    if (v('n_em').toLowerCase() !== v('n_em2').toLowerCase()) return (out.innerHTML = msg('erro', 'Os dois e-mails estão diferentes.'));
+    const btn = e.target.querySelector('button'); btn.disabled = true;
+    const { error } = await sb.rpc('pedir_troca_email', { cpf: v('n_cpf'), nascimento: v('n_nasc'), email: v('n_em') });
+    if (error && /inválido/i.test(error.message || '')) { btn.disabled = false; return (out.innerHTML = msg('erro', error.message)); }
+    e.target.hidden = true;
+    out.innerHTML = msg('ok', 'Pedido recebido. Se os dados conferirem com o cadastro, a equipe troca o e-mail e você recebe o link de acesso no e-mail novo. Isso pode levar alguns dias úteis. Dúvidas: secretaria@satedpr.org.br.');
+  };
+}
+
+// ---------- fila "Trocar e-mail" (equipe) ----------
+const CONFERE = { sim: 'Sim, confere', nao: 'Não confere', sem_data: 'Sem data no sistema' };
+async function telaTrocas() {
+  if (!podeVerTodos()) return render(msg('erro', 'Acesso restrito à secretaria e à tesouraria.'));
+  const { data, error } = await sb.rpc('fila_troca_email');
+  if (error) return render(erro(error));
+  const novos = data.filter((r) => r.status === 'novo');
+  render(`<h1>Trocar e-mail</h1>
+  <p class="suave">Pedidos de quem não sabe o e-mail do cadastro. A pessoa informou CPF e data de nascimento; a tela mostra só se a data confere, sem mostrar a data. Na dúvida, confirme com a pessoa (por exemplo, pelo WhatsApp) antes de aprovar. Ao aprovar, o e-mail do cadastro é trocado, o acesso antigo é desligado e o link de acesso vai para o e-mail novo.</p>
+  ${novos.length ? '' : msg('info', 'Nenhum pedido novo.')}
+  ${novos.map((r) => `<div class="cartao" data-id="${r.id}">
+    <div class="linha"><div><b><a href="#/pessoa/${esc(r.pessoa_id)}">${esc(r.nome)}</a></b> <span class="suave">${esc(r.pessoa_id)}</span><div>${selo(r.situacao)}</div></div>
+      <div class="suave" style="text-align:right">Pedido em ${dataBR(r.criado_em)}</div></div>
+    <div class="linha" style="margin-top:8px"><div><div class="suave">E-mail atual</div>${esc(r.email_atual || '—')}</div>
+      <div><div class="suave">E-mail novo</div><b>${esc(r.email_novo)}</b></div>
+      <div><div class="suave">Data de nascimento</div><span class="conf-${r.confere}">${esc(CONFERE[r.confere] || r.confere)}</span></div></div>
+    ${ehTesouraria() ? '<div class="drtacoes" style="margin-top:10px"><button class="btn ok aprovar">Aprovar e enviar link</button><button class="btn sec recusar">Recusar</button></div>' : ''}
+    <div class="r"></div></div>`).join('')}
+  ${data.length > novos.length ? `<h2>Já resolvidos</h2><div class="cartao"><table><thead><tr><th>Nome</th><th>E-mail novo</th><th>Situação</th><th>Data</th></tr></thead><tbody>
+    ${data.filter((r) => r.status !== 'novo').map((r) => `<tr><td>${esc(r.nome)}</td><td>${esc(r.email_novo)}</td><td>${esc(r.status)}</td><td>${dataBR(r.criado_em)}</td></tr>`).join('')}</tbody></table></div>` : ''}`);
+  if (!ehTesouraria()) return;
+  $app.querySelectorAll('.cartao[data-id]').forEach((el) => {
+    const id = +el.dataset.id; const out = el.querySelector('.r');
+    el.querySelector('.aprovar').onclick = async (ev) => {
+      ev.target.disabled = true;
+      const { data: email, error } = await sb.rpc('resolver_troca_email', { i: id, aprovar: true });
+      if (error) { ev.target.disabled = false; return (out.innerHTML = erro(error)); }
+      const env = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+      out.innerHTML = env.error ? msg('info', `E-mail trocado. O link não saiu agora (${env.error.message}); peça para a pessoa entrar com ${email}.`) : msg('ok', `E-mail trocado. Link de acesso enviado para ${email}.`);
+      el.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    };
+    el.querySelector('.recusar').onclick = async (ev) => {
+      const obs = prompt('Motivo da recusa (fica só no registro interno):');
+      if (obs === null) return;
+      ev.target.disabled = true;
+      const { error } = await sb.rpc('resolver_troca_email', { i: id, aprovar: false, obs: obs || null });
+      if (error) { ev.target.disabled = false; return (out.innerHTML = erro(error)); }
+      out.innerHTML = msg('ok', 'Pedido recusado.');
+      el.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    };
+  });
+}
+
 async function rotear() {
   let h = location.hash.replace(/^#/, '') || '/';
   if (/error_description|error_code/.test(h)) {
@@ -879,6 +1081,9 @@ async function rotear() {
   const m = h.match(/^\/v\/([^/]+)(?:\/(\d+))?$/);
   if (m) { montarNav(); return telaVerificar(decodeURIComponent(m[1]), m[2]); }
   if (h === '/associe-se') return telaAssociese();
+  const mi = h.match(/^\/vi\/([0-9a-f-]{36})$/i);
+  if (mi) { montarNav(); return telaVerificarInscricao(mi[1]); }
+  if (h === '/nao-sei-email' && !S.user) return telaNaoSeiEmail();
   if (!S.user) { montarNav(); return telaLogin(); }
   montarNav();
   render('<p class="carregando">Carregando…</p>');
@@ -895,6 +1100,7 @@ async function rotear() {
     if (h === '/pagamentos') return telaPagamentos();
     if (h === '/drt') return telaDrt();
     if (h === '/inscricoes') return telaInscricoes();
+    if (h === '/trocas') return telaTrocas();
     if (h === '/diretoria') return telaDiretoria();
     render(msg('erro', 'Página não encontrada.'));
   } catch (e) { render(erro(e)); }
