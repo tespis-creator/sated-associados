@@ -131,3 +131,10 @@ label.opcao input{width:auto;margin-top:3px;flex:0 0 auto}
 details.termos{background:var(--roxo-50);border-radius:12px;padding:10px 14px;margin-bottom:10px;font-size:14px}
 details.termos summary{cursor:pointer;font-weight:700;color:var(--roxo-800)}
 @media (max-width:560px){.associe .produtos{grid-template-columns:1fr}}
+
+/* lista da diretoria: quadros explicados */
+.quadros { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.quadro { border: 1px solid #e6e0ef; border-radius: 12px; padding: 12px; }
+.quadro .num { font-size: 26px; font-weight: 800; margin: 6px 0 4px; }
+.quadro .suave { font-size: 13px; line-height: 1.35; }
+.cartao.destaque { border-left: 6px solid #ffc81e; }

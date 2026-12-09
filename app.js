@@ -1,6 +1,6 @@
 /* SATED/PR · Associados — app estático sobre Supabase (RLS faz a proteção). */
 const C = window.SATED_CONFIG;
-const sb = supabase.createClient(C.url, C.key, { auth: { flowType: 'pkce', detectSessionInUrl: true } });
+const sb = supabase.createClient(C.url, C.key, { auth: { flowType: 'implicit', detectSessionInUrl: true } });
 const $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
 if (C.emTeste) document.getElementById('aviso-teste').hidden = false;
@@ -84,13 +84,29 @@ function telaLogin() {
       <div id="r"></div>
     </div>
   </div>`);
+  if (S.erroLink) { document.getElementById('r').innerHTML = msg('info', S.erroLink); S.erroLink = null; }
   document.getElementById('f').onsubmit = async (e) => {
     e.preventDefault();
     const email = document.getElementById('em').value.trim();
     const btn = e.target.querySelector('button'); btn.disabled = true;
+    const r = document.getElementById('r');
     const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+    const espera = (seg, texto) => {
+      let n = seg;
+      const tic = () => {
+        if (n <= 0) { btn.disabled = false; btn.textContent = 'Enviar link de acesso'; return; }
+        btn.textContent = `Pedir outro link em ${n} s`; n -= 1; setTimeout(tic, 1000);
+      };
+      r.innerHTML = texto; tic();
+    };
+    if (!error) return espera(60, msg('ok', `Pronto! Enviamos o link para ${email}. Abra o e-mail e clique no link. Pode abrir no celular ou no computador. Se pedir mais de uma vez, use sempre o e-mail mais recente.`));
+    const t = `${error.code || ''} ${error.status || ''} ${error.message || ''}`;
+    if (/429|rate|seconds|segundos/i.test(t)) {
+      const seg = Number((error.message || '').match(/(\d+)\s*sec/)?.[1]) || 60;
+      return espera(seg, msg('info', 'Já enviamos um link há pouco. Confira sua caixa de entrada (e o spam) e use o e-mail mais recente. Se não chegar, peça outro quando o botão liberar.'));
+    }
     btn.disabled = false;
-    document.getElementById('r').innerHTML = error ? erro(error) : msg('ok', 'Pronto! Abra seu e-mail e clique no link para entrar.');
+    r.innerHTML = erro(error);
   };
 }
 
@@ -609,25 +625,37 @@ async function telaPagamentos() {
 
 async function telaDiretoria() {
   if (!ehEquipe()) return render(msg('erro', 'Acesso restrito à equipe.'));
-  const { data, error } = await sb.rpc('lista_diretoria');
-  if (error) return render(erro(error));
-  const cont = data.reduce((a, r) => ((a[r.situacao] = (a[r.situacao] || 0) + 1), a), {});
-  const ass = data.filter((r) => ['Em dia', 'Inadimplente'].includes(r.situacao));
-  const { data: intc } = await sb.from('interesse_carteirinha').select('quanto_pagaria, topa_anuidade');
-  const { data: amg } = await sb.from('amigos_sated').select('pessoa_id');
-  const amigos = new Set((amg || []).map((x) => x.pessoa_id));
-  const votam = data.filter((r) => r.situacao === 'Em dia' && !amigos.has(r.pessoa_id)).length;
+  const [{ data: R, error }, { data: lista, error: e2 }, { data: intc }] = await Promise.all([
+    sb.rpc('resumo_diretoria'),
+    sb.rpc('lista_diretoria_ativos'),
+    sb.from('interesse_carteirinha').select('quanto_pagaria, topa_anuidade'),
+  ]);
+  if (error || e2) return render(erro(error || e2));
+  if (!R) return render(msg('erro', 'Acesso restrito à equipe.'));
+  const n = (v) => Number(v || 0).toLocaleString('pt-BR');
+  const quadro = (sit, num, txt) => `<div class="quadro"><div>${selo(sit)}</div><div class="num">${n(num)}</div><div class="suave">${txt}</div></div>`;
   const ic = (f) => (intc || []).filter(f).length;
+  const ass = lista || [];
   render(`<h1>Lista da diretoria</h1>
-  <div class="cartao"><div class="linha">${['Em dia', 'Inadimplente', 'Inativo', 'Nunca associado'].map((s) => `<div>${selo(s)}<div style="font-size:22px;font-weight:700">${(cont[s] || 0).toLocaleString('pt-BR')}</div></div>`).join('')}</div>
-  <p class="suave">Situação em ${dataBR(data[0]?.data_referencia)}. Sem CPF e sem contatos. Aptos a votar: <b>${votam}</b>${amigos.size ? ` (Amigos do SATED em dia não votam: ${data.filter((r) => r.situacao === 'Em dia' && amigos.has(r.pessoa_id)).length})` : ''}.</p></div>
+  <p class="suave">Retrato da associação em <b>${dataBR(R.data_referencia)}</b>, calculado na hora a partir dos pagamentos e isenções registrados. Sem CPF e sem contatos.</p>
+  <div class="cartao"><h2 style="margin-top:0">Quantas pessoas em cada situação</h2>
+  <div class="quadros">
+    ${quadro('Em dia', R.em_dia, `Pagamento ou isenção valendo hoje. Inclui ${n(R.isentos_em_dia)} isentos (Diretoria, +60, Parceiros).`)}
+    ${quadro('Inadimplente', R.inadimplente, 'Venceu há até 90 dias. Volta a ficar em dia pagando a mensalidade.')}
+    ${quadro('Inativo', R.inativo, 'Já foi associado, mas venceu há mais de 90 dias. Para voltar, paga a reassociação.')}
+    ${quadro('Nunca associado', R.nunca, 'Está no cadastro (geralmente tem DRT), mas nunca pagou associação.')}
+  </div></div>
+  <div class="cartao destaque"><h2 style="margin-top:0">Aptos a votar: ${n(R.aptos_votar)}</h2>
+  <p>Vota quem está <b>em dia</b> e tem <b>DRT</b> (registro profissional).</p>
+  <p class="suave">Dos ${n(R.em_dia)} em dia, não votam: ${n(R.amigos_em_dia)} Amigos do SATED (associados sem DRT)${Number(R.em_dia_sem_drt) ? ` e ${n(R.em_dia_sem_drt)} que ainda não têm DRT conferido no sistema` : ''}.</p></div>
   <h2>Interesse na carteirinha física (${(intc || []).length})</h2>
   <div class="cartao"><div class="linha">${OPC_PRECO.map((v) => `<div><div class="suave">Pagaria ${esc(v)}</div><div style="font-size:22px;font-weight:700">${ic((x) => x.quanto_pagaria === v)}</div></div>`).join('')}
     <div><div class="suave">Assinaria a automática</div><div style="font-size:22px;font-weight:700">${ic((x) => x.topa_anuidade === true)}</div></div></div>
   <p class="suave">Pesquisa de demanda feita pelo site. As duas perguntas são opcionais.</p></div>
-  <h2>Associados em dia e inadimplentes (${ass.length})</h2>
-  <div class="cartao"><table><thead><tr><th>Nome</th><th>Nome artístico</th><th>Situação</th><th>Válido até</th></tr></thead><tbody>
-  ${ass.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map((r) => `<tr><td>${esc(r.nome)}</td><td>${esc(r.nome_artistico || '')}</td><td>${selo(r.situacao)}${amigos.has(r.pessoa_id) ? ' <span class="suave">Amigo · sem voto</span>' : ''}</td><td>${dataBR(r.valido_ate)}</td></tr>`).join('')}
+  <h2>Associados em dia e inadimplentes (${n(ass.length)})</h2>
+  <p class="suave">Nomes em ordem alfabética. A coluna "Vota" mostra quem pode votar hoje.</p>
+  <div class="cartao"><table><thead><tr><th>Nome</th><th>Nome artístico</th><th>Situação</th><th>Válido até</th><th>Vota</th></tr></thead><tbody>
+  ${ass.map((r) => `<tr><td>${esc(r.nome)}</td><td>${esc(r.nome_artistico || '')}</td><td>${selo(r.situacao)}${[r.isento && 'isento', r.amigo && 'Amigo do SATED'].filter(Boolean).map((t) => ` <span class="suave">· ${t}</span>`).join('')}</td><td>${dataBR(r.valido_ate)}</td><td>${r.vota ? 'Sim' : '<span class="suave">Não</span>'}</td></tr>`).join('')}
   </tbody></table></div>`);
 }
 
@@ -841,7 +869,13 @@ async function telaInscricoes() {
 
 async function rotear() {
   let h = location.hash.replace(/^#/, '') || '/';
-  if (/access_token|error_description/.test(h)) h = '/';
+  if (/error_description|error_code/.test(h)) {
+    S.erroLink = /expired|expirado|invalid/i.test(decodeURIComponent(h))
+      ? 'Este link de acesso expirou ou já foi usado. Peça um novo abaixo e use o e-mail mais recente.'
+      : 'Não foi possível entrar com este link. Peça um novo abaixo.';
+    history.replaceState(null, '', location.pathname); h = '/';
+  }
+  if (/access_token/.test(h)) h = '/';
   const m = h.match(/^\/v\/([^/]+)(?:\/(\d+))?$/);
   if (m) { montarNav(); return telaVerificar(decodeURIComponent(m[1]), m[2]); }
   if (h === '/associe-se') return telaAssociese();
