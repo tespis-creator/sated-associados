@@ -17,7 +17,7 @@ const hoje = () => new Date().toISOString().slice(0, 10);
 const ehEquipe = () => ['admin', 'secretaria', 'tesouraria', 'diretoria'].includes(S.papel);
 const podeVerTodos = () => ['admin', 'secretaria', 'tesouraria'].includes(S.papel);
 const ehTesouraria = () => ['admin', 'tesouraria'].includes(S.papel);
-function render(html) { $app.innerHTML = html; }
+function render(html) { $app.innerHTML = (S.user && ['secretaria', 'diretoria'].includes(S.papel) && !/^#\/(minha|v\/)/.test(location.hash) ? '<div class="msg info">Acesso de consulta: este login só vê, não altera.</div>' : '') + html; }
 function erro(e) { console.error(e); return msg('erro', 'Algo deu errado: ' + (e?.message || e)); }
 
 // ---------- produtos de pagamento (links PagBank da conta SATED PR) ----------
@@ -58,6 +58,7 @@ async function carregarSessao() {
   S.user = data.session?.user || null;
   S.papel = null; S.pessoa = null;
   if (!S.user) return;
+  await sb.rpc('ativar_convite_equipe').then(() => {}, () => {});
   await sb.rpc('vincular_minha_conta').then(({ data }) => { S.vinculo = data; });
   const [{ data: papel }, { data: pes }] = await Promise.all([
     sb.rpc('meu_papel'),
@@ -310,8 +311,9 @@ async function telaDrt() {
       <div><label>Tipo</label><select class="t">${['Artista', 'Técnico'].map((t) => `<option${t === (g.numero_informado ? tipoPorNumero(n) : a.tipo || tipoPorNumero(n)) ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
       <div><label>Emissão</label><input class="d" type="date" value="${esc(g.data_informada || a.data_emissao || '')}"></div></div>
     <label>Funções</label><input class="f" value="${esc(g.funcoes_informadas || a.funcoes || '')}">
-    <label>Resposta ao associado (aparece para a pessoa se recusar)</label><input class="r2">
-    <button class="btn ok">Aplicar e marcar como conferido</button> <button class="btn sec no">Recusar</button><div class="r"></div></div>`; }).join('') : msg('info', 'Nenhum pedido aguardando.')}`);
+    ${ehTesouraria() ? `<label>Resposta ao associado (aparece para a pessoa se recusar)</label><input class="r2">
+    <button class="btn ok">Aplicar e marcar como conferido</button> <button class="btn sec no">Recusar</button>` : ''}<div class="r"></div></div>`; }).join('') : msg('info', 'Nenhum pedido aguardando.')}`);
+  if (!ehTesouraria()) { $app.querySelectorAll('.cartao[data-id] input, .cartao[data-id] select').forEach((x) => (x.disabled = true)); return; }
   $app.querySelectorAll('.cartao[data-id]').forEach((c) => {
     const g = data.find((x) => String(x.id) === c.dataset.id);
     const val = (sel) => c.querySelector(sel).value.trim() || null;
@@ -526,8 +528,9 @@ async function telaPessoa(id) {
     ${p.alertas ? msg('info', 'Alertas: ' + p.alertas) : ''}
     <p class="suave">Origem: ${esc(p.ids_origem || '—')} · categoria de origem: ${esc(p.categoria_origem || '—')}${p.isencao_historica ? ' · isenção histórica: ' + esc(p.isencao_historica) : ''}</p></div>
   <h2>Categoria</h2><div class="cartao" id="amigobox">${amigo
-    ? `<p><b>Amigo do SATED</b> desde ${dataBR(amigo.desde)} · associado sem direito a voto${amigo.observacao ? ` <span class="suave">(${esc(amigo.observacao)})</span>` : ''}</p><button class="btn sec" id="amigodesf">Desfazer (a pessoa tem DRT)</button>`
+    ? `<p><b>Amigo do SATED</b> desde ${dataBR(amigo.desde)} · associado sem direito a voto${amigo.observacao ? ` <span class="suave">(${esc(amigo.observacao)})</span>` : ''}</p>${ehTesouraria() ? '<button class="btn sec" id="amigodesf">Desfazer (a pessoa tem DRT)</button>' : ''}`
     : temDrt ? '<p class="suave">Associado(a) com DRT.</p>'
+    : !ehTesouraria() ? '<p class="suave">Sem DRT no sistema.</p>'
     : `<p>Sem DRT no sistema. Se a secretaria confirmar que a pessoa <b>não tem DRT</b>, ela passa a <b>Amigo do SATED</b> (sem direito a voto).</p>
        <label>Como foi confirmado</label><input id="amigoobs" placeholder="Ex.: falei com a pessoa por telefone em 07/12">
        <button class="btn" id="amigomarca">Confirmar: não tem DRT, marcar como Amigo do SATED</button>`}<div id="ramigo"></div></div>
@@ -806,12 +809,13 @@ async function telaInscricoes() {
       <div><div class="suave">Plano escolhido</div>${esc(plano(r.plano))} · Pix com identificação INSC${r.id}</div>
       <div><div class="suave">Comunicados</div>${r.aceita_comunicacoes ? 'aceita' : 'não aceita'}</div></div>
     ${porCpf[r.cpf] ? msg('info', `Já existe cadastro com este CPF: ${porCpf[r.cpf].id} · ${porCpf[r.cpf].nome}. Ao aprovar, a ficha é ligada a ele (os dados atuais não são trocados).`) : ''}
-    <div class="drtacoes" style="margin-top:10px"><button class="btn ok aprovar">Aprovar</button>
-      <button class="btn sec recusar">Recusar</button><button class="btn sec duplicada">Marcar como duplicada</button></div>
+    ${ehTesouraria() ? `<div class="drtacoes" style="margin-top:10px"><button class="btn ok aprovar">Aprovar</button>
+      <button class="btn sec recusar">Recusar</button><button class="btn sec duplicada">Marcar como duplicada</button></div>` : ''}
     <div class="r"></div></div>`).join('')}
   ${data.length > novas.length ? `<h2>Já resolvidas</h2><div class="cartao"><table><thead><tr><th>Protocolo</th><th>Nome</th><th>Situação</th><th>Cadastro</th><th>Data</th></tr></thead><tbody>
     ${data.filter((r) => r.status !== 'nova').map((r) => `<tr><td>${r.id}</td><td>${esc(r.nome)}</td><td>${esc(r.status)}</td>
       <td>${r.pessoa_id ? `<a href="#/pessoa/${esc(r.pessoa_id)}">${esc(r.pessoa_id)}</a>` : '—'}</td><td>${dataBR(r.resolvido_em || r.criado_em)}</td></tr>`).join('')}</tbody></table></div>` : ''}`);
+  if (!ehTesouraria()) return;
   document.querySelectorAll('.cartao[data-id]').forEach((el) => {
     const id = +el.dataset.id; const out = el.querySelector('.r');
     el.querySelector('.aprovar').onclick = async (ev) => {
