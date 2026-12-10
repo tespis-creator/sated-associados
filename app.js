@@ -1340,7 +1340,7 @@ async function rotear() {
   let h = location.hash.replace(/^#/, '') || '/';
   if (/error_description|error_code/.test(h)) {
     S.erroLink = /expired|expirado|invalid/i.test(decodeURIComponent(h))
-      ? 'Este link de acesso expirou ou já foi usado. Peça um novo abaixo e use o e-mail mais recente.'
+      ? 'Este link já foi usado ou é de um e-mail antigo. Cada link funciona uma vez só. Se você já pediu um link novo, abra o e-mail mais recente (no Gmail, é a última mensagem da conversa, no fim da tela). Se não pediu, peça um novo abaixo.'
       : 'Não foi possível entrar com este link. Peça um novo abaixo.';
     history.replaceState(null, '', location.pathname); h = '/';
   }
