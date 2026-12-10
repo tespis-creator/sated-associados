@@ -19,7 +19,7 @@ function cpfValido(c) {
   const dv = (n) => { let s = 0; for (let i = 0; i < n; i++) s += +c[i] * (n + 1 - i); const r = s % 11; return r < 2 ? 0 : 11 - r; };
   return dv(9) === +c[9] && dv(10) === +c[10];
 };
-const hoje = () => new Date().toISOString().slice(0, 10);
+const hoje = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }; // data local (Brasília), não UTC
 const ehEquipe = () => ['admin', 'secretaria', 'tesouraria', 'diretoria'].includes(S.papel);
 const podeVerTodos = () => ['admin', 'secretaria', 'tesouraria'].includes(S.papel);
 const ehTesouraria = () => ['admin', 'tesouraria'].includes(S.papel);
