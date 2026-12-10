@@ -176,3 +176,4 @@ ol.passos li.feito { background: var(--ok-bg); color: var(--ok); }
 .anexo-st.ok b{color:var(--ok)}
 .gira{width:18px;height:18px;border-radius:50%;border:3px solid var(--roxo-100);border-top-color:var(--roxo-600);animation:gira .8s linear infinite;flex:none}
 .anexo-pdf.img{color:var(--ok);font-size:22px}
+.filtros{margin-bottom:14px}.filtros .linha{margin-top:6px}
