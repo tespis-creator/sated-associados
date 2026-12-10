@@ -329,7 +329,8 @@ async function telaMinha() {
   ${temp ? `<p class="suave" style="text-align:center">${esc(AVISO_TEMP)}</p>` : ''}
   ${voto ? '<p class="suave" style="text-align:center">A situação de quem vota é conferida antes do início da assembleia.</p>' : ''}
   ${ativo ? `<p class="suave" style="text-align:center">Quem ler o QR code vê só seu nome, o DRT mostrado, as funções e a situação do dia.</p>
-     <div style="text-align:center;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn ok" id="pdf">Baixar PDF</button>${C.carteirinhaFisica ? '<button class="btn sec" id="pedir">Pedir carteirinha física</button>' : ''}</div>` : ''}
+     <div style="text-align:center;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn ok" id="pdfcel">Baixar carteirinha</button><button class="btn sec" id="compart" hidden>Compartilhar</button>${C.carteirinhaFisica ? '<button class="btn sec" id="pedir">Pedir carteirinha física</button>' : ''}</div>` : ''}
+  ${ativo ? '<p class="suave" style="text-align:center">A carteirinha baixada abre no celular e pode ser enviada por WhatsApp ou e-mail. <a href="#" id="pdf">Versão para imprimir</a></p>' : ''}
   <div id="rped"></div>
   ${ped?.length ? `<p class="suave">Pedidos de carteirinha: ${ped.map((x) => `${esc(x.tipo)} · ${esc(x.status)} · ${dataBR(x.criado_em)}`).join('; ')}</p>` : ''}
 
@@ -359,11 +360,29 @@ async function telaMinha() {
   const ir = document.getElementById('irpagar');
   if (ir) ir.onclick = () => document.getElementById('pagar').scrollIntoView({ behavior: 'smooth' });
   const bpdf = document.getElementById('pdf');
-  if (bpdf) bpdf.onclick = async () => {
-    bpdf.disabled = true;
+  if (bpdf) bpdf.onclick = async (ev) => {
+    ev.preventDefault();
     try { await baixarPDF(p, sitCart, drtCart(sel ? +sel.value : 0)); } catch (e) { document.getElementById('rped').innerHTML = erro(e); }
-    bpdf.disabled = false;
   };
+  const bcel = document.getElementById('pdfcel'), bcomp = document.getElementById('compart');
+  const gerarCel = () => carteirinhaCelularPDF(p, sitCart, drtCart(sel ? +sel.value : 0));
+  if (bcel) bcel.onclick = async () => {
+    bcel.disabled = true;
+    try { const { doc, nome } = await gerarCel(); doc.save(nome); } catch (e) { document.getElementById('rped').innerHTML = erro(e); }
+    bcel.disabled = false;
+  };
+  // Compartilhar: abre a lista de aplicativos do celular (WhatsApp, e-mail…) já com a carteirinha anexada
+  if (bcomp && navigator.canShare && navigator.canShare({ files: [new File([''], 'a.pdf', { type: 'application/pdf' })] })) {
+    bcomp.hidden = false;
+    bcomp.onclick = async () => {
+      bcomp.disabled = true;
+      try {
+        const { doc, nome } = await gerarCel();
+        await navigator.share({ files: [new File([doc.output('blob')], nome, { type: 'application/pdf' })], title: 'Carteirinha SATED/PR' });
+      } catch (e) { if (e?.name !== 'AbortError') document.getElementById('rped').innerHTML = erro(e); }
+      bcomp.disabled = false;
+    };
+  }
   const bp = document.getElementById('pedir');
   if (bp) bp.onclick = async () => {
     bp.disabled = true;
@@ -565,6 +584,53 @@ async function baixarPDF(p, sit, drt) {
   doc.setTextColor(90); doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
   doc.text(['Carteirinha de associado(a) do SATED/PR · tamanho real para impressão.', 'Recorte nas marcas. A situação vale no momento em que o QR code for lido.', `Gerado em ${dataBR(hoje())}.`], 105, y + H + 16, { align: 'center' });
   doc.save(`carteirinha-sated-${(drt?.numero || p.id)}.pdf`);
+}
+
+// ---------- carteirinha para o celular: PDF de uma página no formato da tela, com QR grande e link ----------
+async function carteirinhaCelularPDF(p, sit, drt) {
+  if (!window.jspdf) await carregarScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js');
+  const W = 90, H = 160, M = 8;
+  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: [W, H] });
+  const ROXO = [79, 29, 135], ROXO_ESC = [42, 15, 74], AMARELO = [255, 200, 30], AMARELO_CLARO = [255, 212, 71], LILAS = [225, 215, 240];
+  doc.setFillColor(...ROXO_ESC); doc.rect(0, 0, W, H, 'F');
+  doc.setFillColor(...ROXO); doc.roundedRect(0, 0, W, 86, 0, 0, 'F');
+  doc.setFillColor(...AMARELO); doc.rect(0, H - 13, W, 13, 'F');
+  // cabeçalho
+  doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text('SATED/PR', M, 15);
+  doc.setTextColor(...AMARELO_CLARO); doc.setFontSize(7.5); doc.text(drt?.amigo ? 'AMIGO DO SATED' : 'ASSOCIADO(A)', W - M, 15, { align: 'right' });
+  // dados
+  const larg = W - 2 * M; let y = 29;
+  doc.setTextColor(255); doc.setFontSize(17);
+  const nome = doc.splitTextToSize(p.nome_artistico || p.nome || '', larg).slice(0, 2); doc.text(nome, M, y); y += nome.length * 7;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...LILAS);
+  if (p.nome_artistico) { doc.text(doc.splitTextToSize(p.nome_social || p.nome || '', larg).slice(0, 1), M, y); y += 5; }
+  y += 3;
+  if (!drt?.amigo) {
+    doc.setFontSize(12); doc.setTextColor(255); doc.text('DRT ', M, y);
+    const w = doc.getTextWidth('DRT '); doc.setFont('helvetica', 'bold'); doc.setTextColor(...AMARELO_CLARO); doc.text(String(drt?.numero || '—'), M + w, y);
+    if (drt?.tipo) { const wn = doc.getTextWidth(String(drt?.numero || '—')); doc.setFont('helvetica', 'normal'); doc.setTextColor(...LILAS); doc.text(' · ' + drt.tipo, M + w + wn, y); }
+    y += 5;
+    if (drt?.funcoes) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...LILAS); const f = doc.splitTextToSize(drt.funcoes, larg).slice(0, 3); doc.text(f, M, y); y += f.length * 3.8; }
+  }
+  // validade
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(255);
+  if (sit?.temporaria) { doc.setFont('helvetica', 'bold'); doc.text('Temporária', M, 80); const wt = doc.getTextWidth('Temporária '); doc.setFont('helvetica', 'normal'); doc.setTextColor(...AMARELO_CLARO); doc.text('aguardando confirmação', M + wt, 80); }
+  else { doc.text('Válido até ', M, 80); const wv = doc.getTextWidth('Válido até '); doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.setTextColor(...AMARELO_CLARO); doc.text(mesAno(sit?.valido_ate), M + wv, 80); }
+  // QR grande, com link para tocar
+  const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
+  const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
+  const n = qr.getModuleCount(), lado = 46, qx = (W - lado) / 2, qy = 91, m = (lado - 6) / n;
+  doc.setFillColor(255); doc.roundedRect(qx, qy, lado, lado, 3, 3, 'F');
+  doc.setFillColor(0);
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) doc.rect(qx + 3 + c * m, qy + 3 + r * m, m + 0.03, m + 0.03, 'F');
+  doc.link(qx, qy, lado, lado, { url });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...LILAS);
+  doc.text('Leia o QR code ou toque nele para conferir a situação de hoje.', W / 2, qy + lado + 5.5, { align: 'center' });
+  // rodapé
+  doc.setTextColor(...ROXO_ESC); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5);
+  doc.text(`Matrícula ${p.id}`, M, H - 5.2);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.text(`Gerada em ${dataBR(hoje())}`, W - M, H - 5.2, { align: 'right' });
+  return { doc, nome: `carteirinha-sated-${(drt?.numero || p.id)}.pdf` };
 }
 
 // ---------- interesse na carteirinha física (pesquisa de demanda) ----------
