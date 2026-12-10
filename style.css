@@ -153,3 +153,26 @@ ol.passos li.feito { background: var(--ok-bg); color: var(--ok); }
 .s-Aguardando-pagamento { background: #efedf3; color: #5b566a; }
 .carteirinha .aguarda { color: #ffd447; font-weight: 600; margin-left: 6px; }
 .conf-sim { color: var(--ok); font-weight: 700; } .conf-nao { color: #9b1c1c; font-weight: 700; } .conf-sem_data { color: #8a6d00; font-weight: 700; }
+
+/* capa: caminho de quem ainda não é associado */
+.entrar .novo{margin-top:22px;padding-top:18px;border-top:1px dashed var(--linha);display:flex;flex-direction:column;gap:4px}
+.entrar .novo .btn{margin-top:10px}
+/* situação e carteirinha */
+.carteirinha .validade{margin-top:10px;font-size:15px}
+.carteirinha .validade b{font-size:19px;letter-spacing:.3px}
+.carteirinha .voto{display:inline-block;margin-top:8px;padding:4px 12px;border-radius:99px;background:var(--amarelo-500);color:var(--roxo-900);font-size:12px;font-weight:800}
+.cartao.situacao .linha{align-items:center}
+.s-Associação-vencida,.s-Inadimplente,.s-Inativo{background:var(--amarelo-100);color:var(--amarelo-700)}
+/* anexo de comprovante */
+.anexo{border:1.5px dashed var(--roxo-100);border-radius:14px;padding:14px;background:var(--roxo-50)}
+.anexo.sobre{border-color:var(--roxo-500);background:var(--roxo-100)}
+.anexo-acoes{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.anexo-acoes .btn{margin-top:0;flex:1;min-width:160px}
+.anexo-st{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.anexo-st>div{flex:1;min-width:150px;word-break:break-word}
+.anexo-st .btn{margin-top:0}
+.anexo-st img,.anexo-pdf{width:56px;height:56px;border-radius:10px;object-fit:cover;flex:none;border:1px solid var(--linha);background:#fff}
+.anexo-pdf{display:grid;place-items:center;font-weight:800;font-size:13px;color:var(--erro)}
+.anexo-st.ok b{color:var(--ok)}
+.gira{width:18px;height:18px;border-radius:50%;border:3px solid var(--roxo-100);border-top-color:var(--roxo-600);animation:gira .8s linear infinite;flex:none}
+.anexo-pdf.img{color:var(--ok);font-size:22px}

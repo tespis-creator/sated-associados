@@ -3,6 +3,8 @@ window.SATED_CONFIG = {
   url: 'https://ffbgurvomivajpijqqoe.supabase.co',
   key: 'sb_publishable_87sjT59YKh6lpHToyY6zgw_ZLLowmit',
   emTeste: true,
+  // Data da próxima assembleia (AAAA-MM-DD). Até esse dia, a carteirinha de quem está regular e tem DRT mostra "Apto(a) a votar". Deixe '' fora de época.
+  assembleia: '2026-12-15',
   // Chave Pix da conta do SATED/PR (CNPJ, só números) e como mostrar na tela
   pixChave: '77374619000190',
   pixChaveExibir: 'CNPJ 77.374.619/0001-90'

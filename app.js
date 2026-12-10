@@ -12,6 +12,10 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const dataBR = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '—');
 const moeda = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
 const selo = (s) => `<span class="selo s-${esc(String(s || '').replace(/ /g, '-'))}">${esc(s || '—')}</span>`;
+const ROTULO_SIT = { 'Em dia': 'Associado(a)', Inadimplente: 'Associação vencida', Inativo: 'Associação vencida' };
+const seloSit = (s, amigo) => `<span class="selo s-${esc(String(s || '').replace(/ /g, '-'))}">${esc(s === 'Em dia' && amigo ? 'Amigo do SATED' : ROTULO_SIT[s] || s || '—')}</span>`;
+const mesAno = (d) => (d ? String(d).slice(0, 7).split('-').reverse().join('/') : '—');
+const diasAte = (d) => Math.round((new Date(String(d).slice(0, 10) + 'T12:00:00') - new Date(hoje() + 'T12:00:00')) / 864e5);
 const msg = (tipo, t) => `<div class="msg ${tipo}">${esc(t)}</div>`;
 function cpfValido(c) {
   c = c.replace(/\D/g, '');
@@ -51,6 +55,64 @@ const AVISO_VOTO = 'Para votar em assembleia, o pagamento precisa estar confirma
 const BLOQUEIO_TXT = 'A tesouraria não conseguiu confirmar o seu último pagamento, e a carteirinha está suspensa. Para resolver, escreva para tesouraria@satedpr.org.br.';
 const pagEstado = (k) => { try { return JSON.parse(localStorage.getItem('sated_pag_' + k) || 'null'); } catch { return null; } };
 const pagSalvar = (k, v) => (v ? localStorage.setItem('sated_pag_' + k, JSON.stringify(v)) : localStorage.removeItem('sated_pag_' + k));
+
+// ---------- anexo: tira foto ou escolhe arquivo, reduz a imagem e envia na hora ----------
+const LIMITE_ANEXO = 10 * 1024 * 1024;
+async function reduzirImagem(f, lado = 1600) {
+  if (!/^image\/(jpeg|png|webp)$/.test(f.type)) return f; // PDF e HEIC seguem como estão
+  try {
+    const bmp = await createImageBitmap(f);
+    const k = Math.min(1, lado / Math.max(bmp.width, bmp.height));
+    if (k === 1 && f.size < 1.5 * 1024 * 1024) return f;
+    const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+    cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+    const blob = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.82));
+    return blob && blob.size < f.size ? new File([blob], f.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }) : f;
+  } catch { return f; }
+}
+function campoAnexo(box, o) {
+  const celular = window.matchMedia('(pointer: coarse)').matches;
+  let atual = o.atual || null; let previa = null;
+  const desenhar = (estado, texto) => {
+    box.innerHTML = estado === 'enviando' ? `<div class="anexo-st"><span class="gira"></span> Enviando ${esc(texto)}…</div>`
+      : atual ? `<div class="anexo-st ok">${previa ? `<img src="${previa}" alt="">` : `<span class="anexo-pdf${/\.pdf$/i.test(atual.nome) ? '' : ' img'}">${/\.pdf$/i.test(atual.nome) ? 'PDF' : '✓'}</span>`}
+          <div><b>Comprovante recebido</b><div class="suave">${esc(atual.nome)}</div></div>
+          <button type="button" class="btn sec" data-a="trocar">Trocar arquivo</button></div>`
+      : `<div class="anexo-acoes">${celular ? '<button type="button" class="btn sec" data-a="foto">Tirar foto</button>' : ''}
+          <button type="button" class="btn sec" data-a="arq">${celular ? 'Escolher arquivo' : 'Escolher arquivo ou arrastar para cá'}</button></div>
+          <div class="suave">Foto, imagem ou PDF, até 10 MB.</div>${estado === 'erro' ? msg('erro', texto) : ''}`;
+    box.querySelectorAll('button[data-a]').forEach((b) => (b.onclick = () => {
+      if (b.dataset.a === 'trocar') { atual = null; previa = null; o.mudou(null); return desenhar(); }
+      const inp = document.createElement('input'); inp.type = 'file';
+      inp.accept = b.dataset.a === 'foto' ? 'image/*' : 'image/*,application/pdf,.pdf,.heic,.heif';
+      if (b.dataset.a === 'foto') inp.capture = 'environment';
+      inp.style.display = 'none'; document.body.appendChild(inp); // o iPhone só avisa a escolha se o campo estiver na página
+      inp.onchange = () => { const f = inp.files[0]; inp.remove(); if (f) enviar(f); };
+      inp.click();
+    }));
+  };
+  const enviar = async (arq) => {
+    if (!/^image\//.test(arq.type) && arq.type !== 'application/pdf' && !/\.(pdf|heic|heif|jpe?g|png|webp)$/i.test(arq.name)) return desenhar('erro', 'Este tipo de arquivo não serve. Envie uma foto, imagem ou PDF.');
+    box.dataset.enviando = '1'; desenhar('enviando', arq.name);
+    try {
+      const f = await reduzirImagem(arq);
+      if (f.size > LIMITE_ANEXO) throw new Error('O arquivo tem mais de 10 MB. Tire uma foto do comprovante ou envie um arquivo menor.');
+      const ext = (f.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const path = `${o.pasta}/${Date.now()}.${ext}`;
+      const up = await sb.storage.from('comprovantes').upload(path, f, { contentType: f.type || 'application/octet-stream' });
+      if (up.error) throw up.error;
+      atual = { path, nome: arq.name }; previa = /^image\/(jpeg|png|webp)$/.test(f.type) ? URL.createObjectURL(f) : null;
+      delete box.dataset.enviando; o.mudou(atual); desenhar();
+    } catch (e) {
+      delete box.dataset.enviando; console.error(e);
+      desenhar('erro', `Não foi possível enviar o arquivo (${e?.message || e}). Confira a conexão e tente de novo.`);
+    }
+  };
+  box.ondragover = (e) => { e.preventDefault(); box.classList.add('sobre'); };
+  box.ondragleave = () => box.classList.remove('sobre');
+  box.ondrop = (e) => { e.preventDefault(); box.classList.remove('sobre'); const f = e.dataTransfer?.files?.[0]; if (f && !atual) enviar(f); };
+  desenhar();
+}
 
 function fluxoPagamento(el, o) {
   const st = pagEstado(o.chave) || { passo: o.inicial ? 'pagar' : 'plano', produto: o.inicial || o.indicados[0] || o.produtos[0].id };
@@ -102,7 +164,8 @@ function fluxoPagamento(el, o) {
       </div>
       <div id="fp_outra" hidden><label for="fp_nome">Nome de quem pagou *</label><input id="fp_nome" maxlength="150"></div>
       <div class="linha"><div><label for="fp_data">Data do pagamento</label><input id="fp_data" type="date" max="${hoje()}" value="${hoje()}"></div></div>
-      <label for="fp_arq">Comprovante (imagem ou PDF) <span id="fp_obr" class="suave">· opcional</span></label><input id="fp_arq" type="file" accept="image/*,application/pdf">
+      <label>Comprovante (foto, imagem ou PDF) <span id="fp_obr" class="suave">· opcional</span></label>
+      <div id="fp_comp" class="anexo"></div>
       <div class="drtacoes" style="margin-top:12px"><button class="btn ok" type="submit">Confirmar pagamento</button><button class="btn sec" type="button" id="fp_voltar">Voltar</button></div>
       <div id="fp_r"></div></form></div>`;
     const quem = () => el.querySelector('input[name=fp_quem]:checked').value;
@@ -111,22 +174,17 @@ function fluxoPagamento(el, o) {
       el.querySelector('#fp_obr').textContent = quem() === 'outra' ? '· obrigatório' : '· opcional';
     }));
     el.querySelector('#fp_voltar').onclick = () => { st.passo = 'pagar'; salvar(); desenhar(); };
+    campoAnexo(el.querySelector('#fp_comp'), { pasta: o.pasta, atual: st.comp, mudou: (c) => { st.comp = c; salvar(); } });
     el.querySelector('#fp_form').onsubmit = async (e) => {
       e.preventDefault();
       const out = el.querySelector('#fp_r'); const btn = e.target.querySelector('button[type=submit]');
-      const f = el.querySelector('#fp_arq').files[0]; const nome = el.querySelector('#fp_nome').value.trim(); const data = el.querySelector('#fp_data').value;
+      const f = st.comp; const nome = el.querySelector('#fp_nome').value.trim(); const data = el.querySelector('#fp_data').value;
       if (quem() === 'outra' && (!nome || !f)) return (out.innerHTML = msg('erro', 'Quando outra pessoa paga, informe o nome dela e envie o comprovante.'));
       if (!data) return (out.innerHTML = msg('erro', 'Informe a data do pagamento.'));
-      if (f && f.size > 8 * 1024 * 1024) return (out.innerHTML = msg('erro', 'O comprovante tem mais de 8 MB.'));
+      if (el.querySelector('#fp_comp').dataset.enviando) return (out.innerHTML = msg('info', 'O comprovante ainda está sendo enviado. Aguarde um instante e confirme de novo.'));
       btn.disabled = true; out.innerHTML = '';
       try {
-        let path = null;
-        if (f) {
-          const ext = (f.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
-          path = `${o.pasta}/${Date.now()}.${ext}`;
-          const up = await sb.storage.from('comprovantes').upload(path, f, { contentType: f.type });
-          if (up.error) throw up.error;
-        }
+        const path = f?.path || null;
         const { error } = await o.informar({ produto: x.id, forma: st.forma, quem_pagou: quem(), pagador_nome: nome || null, data, comprovante_path: path });
         if (error) throw error;
         pagSalvar(o.chave, null);
@@ -180,7 +238,10 @@ function telaLogin() {
       <form id="f"><label for="em">E-mail</label><input id="em" type="email" required autocomplete="email" placeholder="seu@email.com">
       <button class="btn" type="submit" style="width:100%">Enviar link de acesso</button></form>
       <div id="r"></div>
-      <p class="suave" style="margin-top:14px"><a href="#/nao-sei-email">Não sei qual e-mail está no meu cadastro</a></p>
+      <p style="margin-top:14px"><a class="btn sec" style="width:100%;margin-top:0" href="#/nao-sei-email">Não sei qual e-mail está no meu cadastro</a></p>
+      <div class="novo"><b>Ainda não é associado(a)?</b>
+        <span class="suave">Preencha a ficha, pague e receba na hora a carteirinha temporária.</span>
+        <a class="btn ok" href="#/associe-se">Quero me associar</a></div>
     </div>
   </div>`);
   if (S.erroLink) { document.getElementById('r').innerHTML = msg('info', S.erroLink); S.erroLink = null; }
@@ -216,7 +277,10 @@ function telaSemCadastro() {
     ocupado: 'O cadastro com este e-mail já está ligado a outro acesso.',
   }[S.vinculo] || 'Seu acesso ainda não está ligado a um cadastro.';
   render(`<div class="cartao"><h1>Quase lá</h1>${msg('info', t)}
-    <p>Fale com a secretaria do SATED/PR para conferir seu cadastro. Informe o e-mail <b>${esc(S.user.email)}</b>.</p></div>`);
+    <p>Você entrou com o e-mail <b>${esc(S.user.email)}</b>. O que quer fazer?</p>
+    <div class="drtacoes"><a class="btn" href="#/nao-sei-email">Já sou associado(a): achar meu cadastro</a>
+      <a class="btn sec" href="#/associe-se">Quero me associar</a></div>
+    <p class="suave" style="margin-top:14px">Se preferir, fale com a secretaria: secretaria@satedpr.org.br.</p></div>`);
 }
 
 async function telaMinha() {
@@ -242,33 +306,39 @@ async function telaMinha() {
   const ativo = emDia || temp;
   const sitCart = temp ? { ...sit, situacao: 'Temporária', temporaria: true } : sit;
   const inf = infs?.[0];
+  const temDrt = !amigo && (drt || []).some((d) => d.numero);
+  const voto = C.assembleia && hoje() <= C.assembleia && emDia && temDrt ? C.assembleia : null;
+  const falta = emDia && !sit?.isento && sit?.valido_ate ? diasAte(sit.valido_ate) : null;
+  const vencida = !ativo && !bloq && ['Inadimplente', 'Inativo'].includes(sit?.situacao);
   render(`
   <h1>Olá, ${esc(p.nome_social || p.nome_artistico || p.nome)}</h1>
-  <div class="cartao"><div class="linha">
-    <div><div class="suave">Situação</div>${selo(sit?.situacao)}</div>
-    <div><div class="suave">Válido até</div><b>${dataBR(sit?.valido_ate)}</b></div>
-    ${amigo ? '' : `<div><div class="suave">DRT</div><b>${esc(drt?.[0]?.numero || '—')}</b></div>`}
+  ${ativo ? '' : `<div class="cartao situacao"><div class="linha">
+    <div><div class="suave">Situação</div>${bloq ? selo('Suspensa') : seloSit(sit?.situacao || 'Nunca associado')}</div>
+    ${sit?.valido_ate ? `<div><div class="suave">Valeu até</div><b>${mesAno(sit.valido_ate)}</b></div>` : ''}
+    ${vencida || !sit?.situacao || sit.situacao === 'Nunca associado' ? '<div style="text-align:right"><button class="btn ok" id="irpagar" style="margin-top:0">Renovar agora</button></div>' : ''}
   </div>
-  ${sit?.situacao === 'Inadimplente' ? msg('info', 'Sua associação venceu há menos de 90 dias. Para voltar a ficar em dia, basta pagar a mensalidade.') : ''}
-  ${sit?.situacao === 'Inativo' && !temp && !bloq ? msg('info', 'Sua associação venceu há mais de 90 dias. Para voltar, é preciso pagar a reassociação e a mensalidade ou anuidade.') : ''}
-  ${temp ? msg('ok', 'Recebemos o aviso do seu pagamento. Você já tem uma carteirinha temporária, que vale até a tesouraria confirmar o crédito.') : ''}
+  ${sit?.situacao === 'Inadimplente' ? msg('info', 'Sua associação venceu há menos de 90 dias. Para voltar, basta pagar a mensalidade ou a anuidade.') : ''}
+  ${sit?.situacao === 'Inativo' ? msg('info', 'Sua associação venceu há mais de 90 dias. Para voltar, é preciso pagar a reassociação e a mensalidade ou anuidade.') : ''}
   ${bloq ? msg('erro', BLOQUEIO_TXT) : ''}
-  </div>
-  <div id="meudrt">${drtHTML(drt, pedDrt)}</div>
-  <h2>Carteirinha digital</h2>
+  </div>`}
+  ${temp ? msg('ok', 'Recebemos o aviso do seu pagamento. Você já tem uma carteirinha temporária, que vale até a tesouraria confirmar o crédito.') : ''}
+  ${falta != null && falta <= 30 ? msg('info', `Sua associação vale até ${dataBR(sit.valido_ate)}. Renove até essa data para continuar com a carteirinha${C.assembleia && hoje() <= C.assembleia ? ' e o direito a voto' : ''}.`) + '<p style="text-align:center;margin-top:-4px"><button class="btn ok" id="irpagar" style="margin-top:0">Renovar agora</button></p>' : ''}
   ${ativo && !amigo && drt?.length > 1 ? `<div style="text-align:center;margin-bottom:12px"><label for="seldrt">Qual DRT mostrar?</label>
      <select id="seldrt" style="max-width:420px">${drt.map((d, i) => `<option value="${i}">${esc(d.numero || 'sem número')} · ${esc(d.tipo || '')} · ${esc((d.funcoes || '').slice(0, 50))}</option>`).join('')}</select></div>` : ''}
-  <div id="cart">${ativo ? carteirinhaHTML(p, sitCart, drtCart(0)) : bloq ? msg('erro', 'Carteirinha suspensa até a conferência com a tesouraria.') : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia. Pague abaixo e receba na hora uma carteirinha temporária.')}</div>
+  <div id="cart">${ativo ? carteirinhaHTML(p, sitCart, drtCart(0), { voto }) : bloq ? msg('erro', 'Carteirinha suspensa até a conferência com a tesouraria.') : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia. Pague abaixo e receba na hora uma carteirinha temporária.')}</div>
   ${temp ? `<p class="suave" style="text-align:center">${esc(AVISO_TEMP)}</p>` : ''}
-  ${ativo ? `<p class="suave" style="text-align:center">Quem ler o QR code vê só seu nome, o DRT mostrado, as funções e a situação.</p>
+  ${voto ? '<p class="suave" style="text-align:center">A situação de quem vota é conferida antes do início da assembleia.</p>' : ''}
+  ${ativo ? `<p class="suave" style="text-align:center">Quem ler o QR code vê só seu nome, o DRT mostrado, as funções e a situação do dia.</p>
      <div style="text-align:center;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn ok" id="pdf">Baixar PDF</button>${C.carteirinhaFisica ? '<button class="btn sec" id="pedir">Pedir carteirinha física</button>' : ''}</div>` : ''}
   <div id="rped"></div>
   ${ped?.length ? `<p class="suave">Pedidos de carteirinha: ${ped.map((x) => `${esc(x.tipo)} · ${esc(x.status)} · ${dataBR(x.criado_em)}`).join('; ')}</p>` : ''}
 
+  <div id="meudrt">${drtHTML(drt, pedDrt)}</div>
+
   <h2>Carteirinha física com foto</h2>
   <div class="cartao" id="interesse">${interesseHTML(interesse)}</div>
 
-  <h2>Pagar</h2>
+  <h2 id="pagar">${ativo ? 'Pagar' : 'Renovar'}</h2>
   ${temp ? `<div class="cartao">${msg('info', inf ? `Você avisou o pagamento de ${PRODUTOS.find((x) => x.id === inf.produto)?.nome || 'associação'} em ${dataBR(inf.criado_em)}. Ele está em conferência pela tesouraria.` : 'Você avisou um pagamento, que está em conferência pela tesouraria.')}<p class="suave">${esc(AVISO_VOTO)}</p></div>`
     : bloq ? `<div class="cartao">${msg('erro', BLOQUEIO_TXT)}<p><a class="btn" href="mailto:tesouraria@satedpr.org.br?subject=${encodeURIComponent('Pagamento não confirmado – ' + p.id)}">Escrever para a tesouraria</a></p></div>`
     : '<div id="fluxo"></div>'}
@@ -285,7 +355,9 @@ async function telaMinha() {
   </div><p class="suave">Para corrigir algum dado, fale com a secretaria.</p></div>`);
 
   const sel = document.getElementById('seldrt');
-  if (sel) sel.onchange = () => { document.getElementById('cart').innerHTML = carteirinhaHTML(p, sitCart, drt[+sel.value]); };
+  if (sel) sel.onchange = () => { document.getElementById('cart').innerHTML = carteirinhaHTML(p, sitCart, drt[+sel.value], { voto }); };
+  const ir = document.getElementById('irpagar');
+  if (ir) ir.onclick = () => document.getElementById('pagar').scrollIntoView({ behavior: 'smooth' });
   const bpdf = document.getElementById('pdf');
   if (bpdf) bpdf.onclick = async () => {
     bpdf.disabled = true;
@@ -428,13 +500,14 @@ function carteirinhaHTML(p, sit, drt, extra = {}) {
   const url = extra.url || `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
   const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
   return `<div class="carteirinha">
-    <div class="topo">SATED/PR<small>Associado(a)</small></div>
+    <div class="topo">SATED/PR<small>${drt?.amigo ? 'Amigo do SATED' : 'Associado(a)'}</small></div>
     <div class="corpo"><div class="dados">
       <div class="nome">${esc(p.nome_artistico || p.nome)}</div>
       ${p.nome_artistico ? `<div class="suave">${esc(p.nome_social || p.nome)}</div>` : ''}
       ${drt?.amigo ? '<div style="margin-top:8px"></div>' : `<div style="margin-top:8px">DRT <b>${esc(drt?.numero || '—')}</b>${drt?.tipo ? ` <span class="suave">· ${esc(drt.tipo)}</span>` : ''}</div>`}
       ${drt?.funcoes ? `<div class="suave" style="font-size:13px">${esc(drt.funcoes)}</div>` : ''}
-      <div>${sit.temporaria ? `${selo('Temporária')} <small class="aguarda">aguardando confirmação</small>` : `${selo(sit.situacao)} até <b>${dataBR(sit.valido_ate)}</b>`}</div>
+      <div class="validade">${sit.temporaria ? `${selo('Temporária')} <small class="aguarda">aguardando confirmação</small>` : `<span class="suave">Válido até</span> <b>${mesAno(sit.valido_ate)}</b>`}</div>
+      ${extra.voto ? `<div class="voto">Apto(a) a votar · assembleia de ${dataBR(extra.voto).slice(0, 5)}</div>` : ''}
     </div><div class="qr">${qr.createSvgTag({ cellSize: 3, margin: 0, scalable: true })}</div></div>
     <div class="rodape">${esc(extra.rodape || `Matrícula ${p.id}`)} · confira a validade pelo QR code</div></div>`;
 }
@@ -458,7 +531,7 @@ async function baixarPDF(p, sit, drt) {
   doc.setFillColor(...ROXO); doc.roundedRect(x, y, W, H - 8, R, R, 'F'); doc.rect(x, y + H - 8 - R, W, R, 'F');
   // cabeçalho
   doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text('SATED/PR', x + 5, y + 7.5);
-  doc.setTextColor(...AMARELO_CLARO); doc.setFontSize(5.5); doc.text('ASSOCIADO(A)', x + W - 5, y + 7.5, { align: 'right' });
+  doc.setTextColor(...AMARELO_CLARO); doc.setFontSize(5.5); doc.text(drt?.amigo ? 'AMIGO DO SATED' : 'ASSOCIADO(A)', x + W - 5, y + 7.5, { align: 'right' });
   // dados
   const larg = 50; let ty = y + 15;
   doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11.5);
@@ -475,8 +548,8 @@ async function baixarPDF(p, sit, drt) {
   doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(255);
   if (sit?.temporaria) { doc.text('Temporária · ', x + 5, y + H - 11); const wt = doc.getTextWidth('Temporária · '); doc.setTextColor(...AMARELO_CLARO); doc.text('aguardando confirmação', x + 5 + wt, y + H - 11); }
   else {
-  doc.text(`${sit?.situacao || ''} até `, x + 5, y + H - 11);
-  const ws = doc.getTextWidth(`${sit?.situacao || ''} até `); doc.setTextColor(...AMARELO_CLARO); doc.text(dataBR(sit?.valido_ate), x + 5 + ws, y + H - 11);
+  doc.text('Válido até ', x + 5, y + H - 11);
+  const ws = doc.getTextWidth('Válido até '); doc.setTextColor(...AMARELO_CLARO); doc.text(mesAno(sit?.valido_ate), x + 5 + ws, y + H - 11);
   }
   // QR
   const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
@@ -543,7 +616,7 @@ function quadroVerificacao(r) {
     <h1 style="margin-top:8px">${esc(r.nome_artistico || r.nome)}</h1>
     ${r.nome_artistico ? `<div class="suave">${esc(r.nome)}</div>` : ''}
     ${r.amigo ? '' : `<p>DRT <b>${esc(r.drt || '—')}</b>${r.tipo ? ` · ${esc(r.tipo)}` : ''}</p>${r.funcoes ? `<p class="suave">${esc(r.funcoes)}</p>` : ''}`}
-    <p style="font-size:20px">${selo(r.situacao)}</p>${extra}
+    <p style="font-size:20px">${seloSit(r.situacao, r.amigo)}</p>${extra}
     <p class="suave">${r.valido_ate ? `Válido até ${dataBR(r.valido_ate)} · ` : ''}consultado em ${dataBR(r.data_referencia)}</p></div>`;
 }
 async function telaVerificar(token, drtId) {
@@ -1083,7 +1156,7 @@ async function rotear() {
   if (h === '/associe-se') return telaAssociese();
   const mi = h.match(/^\/vi\/([0-9a-f-]{36})$/i);
   if (mi) { montarNav(); return telaVerificarInscricao(mi[1]); }
-  if (h === '/nao-sei-email' && !S.user) return telaNaoSeiEmail();
+  if (h === '/nao-sei-email' && !S.pessoa) return telaNaoSeiEmail();
   if (!S.user) { montarNav(); return telaLogin(); }
   montarNav();
   render('<p class="carregando">Carregando…</p>');
@@ -1107,7 +1180,12 @@ async function rotear() {
 }
 
 window.addEventListener('hashchange', rotear);
-sb.auth.onAuthStateChange(async (ev) => {
-  if (ev === 'SIGNED_IN' || ev === 'SIGNED_OUT') { await carregarSessao(); rotear(); }
+// O Supabase repete o aviso SIGNED_IN toda vez que a aba volta ao foco (por exemplo, ao fechar a janela de
+// escolher arquivo ou a câmera). Redesenhar a tela nessa hora apagava o que a pessoa estava preenchendo.
+// Só recarrega quando o usuário realmente muda.
+sb.auth.onAuthStateChange(async (ev, sessao) => {
+  if (ev !== 'SIGNED_IN' && ev !== 'SIGNED_OUT') return;
+  if ((sessao?.user?.id || null) === (S.user?.id || null)) return;
+  await carregarSessao(); rotear();
 });
 (async () => { await carregarSessao(); rotear(); })();
