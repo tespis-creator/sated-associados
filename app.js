@@ -15,6 +15,8 @@ const selo = (s) => `<span class="selo s-${esc(String(s || '').replace(/ /g, '-'
 const ROTULO_SIT = { 'Em dia': 'Associado(a)', Inadimplente: 'Associação vencida', Inativo: 'Associação vencida' };
 const seloSit = (s, amigo) => `<span class="selo s-${esc(String(s || '').replace(/ /g, '-'))}">${esc(s === 'Em dia' && amigo ? 'Amigo do SATED' : ROTULO_SIT[s] || s || '—')}</span>`;
 const iniciais = (n) => String(n || '').trim().split(/\s+/).filter((x) => x.length > 2 || /^[A-ZÀ-Ú]/.test(x)).map((x) => x[0].toUpperCase()).filter((_, i, a) => i === 0 || i === a.length - 1).join('');
+// Na carteirinha aparece um nome só: o artístico; sem ele, o nome social; sem os dois, o nome completo.
+const nomeCarteirinha = (p) => p.nome_artistico || p.nome_social || p.nome || '';
 const mesAno = (d) => (d ? String(d).slice(0, 7).split('-').reverse().join('/') : '—');
 const diasAte = (d) => Math.round((new Date(String(d).slice(0, 10) + 'T12:00:00') - new Date(hoje() + 'T12:00:00')) / 864e5);
 const msg = (tipo, t) => `<div class="msg ${tipo}">${esc(t)}</div>`;
@@ -561,9 +563,8 @@ function carteirinhaHTML(p, sit, drt, extra = {}) {
   return `<div class="carteirinha">
     <div class="topo">SATED/PR<small>${drt?.amigo ? 'Amigo do SATED' : 'Associado(a)'}</small></div>
     <div class="corpo"><div class="dados">
-      <div class="ident">${extra.foto === undefined ? '' : extra.foto ? `<img class="foto" src="${extra.foto}" alt="Foto">` : `<span class="foto ini">${esc(iniciais(p.nome_artistico || p.nome))}</span>`}
-      <div><div class="nome">${esc(p.nome_artistico || p.nome)}</div>
-      ${p.nome_artistico ? `<div class="suave">${esc(p.nome_social || p.nome)}</div>` : ''}</div></div>
+      <div class="ident">${extra.foto === undefined ? '' : extra.foto ? `<img class="foto" src="${extra.foto}" alt="Foto">` : `<span class="foto ini">${esc(iniciais(nomeCarteirinha(p)))}</span>`}
+      <div><div class="nome">${esc(nomeCarteirinha(p))}</div></div></div>
       ${drt?.amigo ? '<div style="margin-top:8px"></div>' : `<div style="margin-top:8px">DRT <b>${esc(drt?.numero || '—')}</b>${drt?.tipo ? ` <span class="suave">· ${esc(drt.tipo)}</span>` : ''}</div>`}
       ${drt?.funcoes ? `<div class="suave" style="font-size:13px">${esc(drt.funcoes)}</div>` : ''}
       <div class="validade">${sit.temporaria ? `${selo('Temporária')} <small class="aguarda">aguardando confirmação</small>` : `<span class="suave">Válido até</span> <b>${mesAno(sit.valido_ate)}</b>`}</div>
@@ -595,9 +596,8 @@ async function baixarPDF(p, sit, drt) {
   // dados
   const larg = 50; let ty = y + 15;
   doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11.5);
-  const nome = doc.splitTextToSize(p.nome_artistico || p.nome || '', larg).slice(0, 2); doc.text(nome, x + 5, ty); ty += nome.length * 4.6;
+  const nome = doc.splitTextToSize(nomeCarteirinha(p), larg).slice(0, 2); doc.text(nome, x + 5, ty); ty += nome.length * 4.6;
   doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(225, 215, 240);
-  if (p.nome_artistico) { const civil = doc.splitTextToSize(p.nome_social || p.nome || '', larg).slice(0, 1); doc.text(civil, x + 5, ty); ty += 3.4; }
   ty += 1.2;
   doc.setFontSize(8); doc.setTextColor(255);
   if (!drt?.amigo) doc.text('DRT ', x + 5, ty);
@@ -723,19 +723,18 @@ async function desenharCarteirinha(p, sit, drt, foto) {
     c.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, M, TOPO, FW, FH);
   } else {
     g = c.createLinearGradient(M, TOPO, M + FW, TOPO + FH); g.addColorStop(0, ROXO5); g.addColorStop(1, ROXO7); c.fillStyle = g; c.fillRect(M, TOPO, FW, FH);
-    texto(iniciais(p.nome_artistico || p.nome), M + FW / 2, TOPO + FH / 2 + 70, `800 200px ${F}`, 'rgba(255,255,255,.9)', 'center');
+    texto(iniciais(nomeCarteirinha(p)), M + FW / 2, TOPO + FH / 2 + 70, `800 200px ${F}`, 'rgba(255,255,255,.9)', 'center');
   }
   c.restore();
   c.strokeStyle = AMARELO; c.lineWidth = 5; caixa(M - 12, TOPO - 12, FW + 24, FH + 24, RF + 11); c.stroke();
 
   // nome: o alto das letras alinha com o alto da foto
-  const nome = p.nome_artistico || p.nome || '';
+  const nome = nomeCarteirinha(p);
   let tam = 92; c.font = `800 ${tam}px ${F}`; while (tam > 60 && c.measureText(nome).width > LARG) { tam -= 4; c.font = `800 ${tam}px ${F}`; }
   const LN = quebrar(nome, `800 ${tam}px ${F}`, LARG, 2);
   let y = TOPO + Math.round(tam * 0.72);
   LN.forEach((l, k) => { texto(l, X - 4, y + k * (tam + 8), `800 ${tam}px ${F}`, '#fff'); });
   y += (LN.length - 1) * (tam + 8);
-  if (p.nome_artistico) { y += 54; texto(quebrar(p.nome_social || p.nome, `500 34px ${F}`, LARG, 1)[0] || '', X, y, `500 34px ${F}`, LILAS); }
 
   // base da coluna: funções à esquerda e QR code à direita, os dois apoiados na base da foto
   const LQ = 190, bq = LQ + 40, bx = DIR - bq, by = BASE - bq;
