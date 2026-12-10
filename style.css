@@ -196,3 +196,7 @@ label.opcao.auto{background:var(--roxo-50);border:1.5px solid var(--roxo-100);bo
 .pixtexto{margin-top:6px;padding:12px 14px;border-radius:12px;background:var(--roxo-50);font-size:15px}
 .pixtexto .pixacoes{display:block;margin:4px 0}
 button.link{background:none;border:0;padding:0;font:inherit;font-weight:700;color:var(--roxo-600);text-decoration:underline;cursor:pointer}
+/* carteirinha em tela cheia */
+.telacheia{position:fixed;inset:0;z-index:50;background:#12071f;display:grid;place-items:center;overflow:hidden;cursor:pointer}
+.telacheia img{position:absolute;left:50%;top:50%;display:block;border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.6);max-width:none}
+.telacheia span{position:absolute;left:0;right:0;bottom:10px;text-align:center;color:rgba(255,255,255,.55);font-size:13px}
