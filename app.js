@@ -705,15 +705,19 @@ async function desenharCarteirinha(p, sit, drt, foto) {
   for (let k = 0; k < 26; k++) { c.beginPath(); for (let x = -20; x <= W + 20; x += 20) { const yy = k * 42 - 30 + Math.sin(x / 150 + k * 0.55) * 16; x === -20 ? c.moveTo(x, yy) : c.lineTo(x, yy); } c.stroke(); }
   c.fillStyle = AMARELO; c.fillRect(0, H - 14, W, 14);
 
-  // cabeçalho: logo à esquerda, título à direita
+  // coluna da esquerda: logo, foto e QR code centrados no mesmo eixo
+  const FW = 350, FH = 438, FY = 262, RF = 18, EIXO = M + FW / 2;
+  const X = M + FW + 62, LARG = DIR - X; // coluna de texto
   const AL = 150;
-  try { const lg = await carregarImagem('logo-branco.png?v=1'); c.drawImage(lg, M - 4, M - 22, AL * lg.width / lg.height, AL); }
-  catch { texto('SATED/PR', M, M + 70, `800 64px ${F}`, '#fff'); }
-  texto(drt?.amigo ? 'CARTEIRA DE AMIGO' : 'CARTEIRA DE', DIR, M + 34, `700 30px ${F}`, AMARELO4, 'right', 5);
-  texto(drt?.amigo ? 'DO SATED' : 'ASSOCIADO(A)', DIR + 3, M + 104, `800 70px ${F}`, '#fff', 'right');
+  try { const lg = await carregarImagem('logo-branco.png?v=1'); const wl = AL * lg.width / lg.height; c.drawImage(lg, EIXO - wl / 2, M - 22, wl, AL); }
+  catch { texto('SATED/PR', EIXO, M + 70, `800 64px ${F}`, '#fff', 'center'); }
 
-  // foto à esquerda
-  const FW = 350, FH = 438, FY = 262, RF = 18;
+  // alto da coluna de texto: nome completo do sindicato e o tipo de carteira
+  const SIND = ['Sindicato dos Artistas e Técnicos', 'em Espetáculos de Diversões do Paraná'];
+  SIND.forEach((l, k) => texto(l, X, M + 22 + k * 44, `600 33px ${F}`, '#fff'));
+  texto(drt?.amigo ? 'CARTEIRA DE AMIGO DO SATED' : 'CARTEIRA DE ASSOCIADO(A)', X, M + 22 + SIND.length * 44 + 18, `800 28px ${F}`, AMARELO4, 'left', 5);
+
+  // foto
   c.save(); c.shadowColor = 'rgba(0,0,0,.3)'; c.shadowBlur = 30; c.shadowOffsetY = 10; c.fillStyle = '#fff'; caixa(M - 5, FY - 5, FW + 10, FH + 10, RF + 4); c.fill(); c.restore();
   c.save(); caixa(M, FY, FW, FH, RF); c.clip();
   if (foto) {
@@ -722,41 +726,41 @@ async function desenharCarteirinha(p, sit, drt, foto) {
     c.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, M, FY, FW, FH);
   } else {
     g = c.createLinearGradient(M, FY, M + FW, FY + FH); g.addColorStop(0, ROXO5); g.addColorStop(1, ROXO7); c.fillStyle = g; c.fillRect(M, FY, FW, FH);
-    texto(iniciais(nomeCarteirinha(p)), M + FW / 2, FY + FH / 2 + 52, `800 150px ${F}`, 'rgba(255,255,255,.9)', 'center');
+    texto(iniciais(nomeCarteirinha(p)), EIXO, FY + FH / 2 + 52, `800 150px ${F}`, 'rgba(255,255,255,.9)', 'center');
   }
   c.restore();
 
-  // QR code embaixo da foto, alinhado à esquerda com ela
-  const LQ = 168, bq = LQ + 28, bx = M - 5, by = BASE - bq;
+  // QR code embaixo da foto
+  const LQ = 168, bq = LQ + 28, bx = EIXO - bq / 2, by = BASE - bq;
   c.fillStyle = '#fff'; caixa(bx, by, bq, bq, 16); c.fill();
   const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
   const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
   const n = qr.getModuleCount(), m = Math.floor(LQ / n), lq = m * n, ox = bx + (bq - lq) / 2, oy = by + (bq - lq) / 2;
   c.fillStyle = '#111'; for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) c.fillRect(ox + k * m, oy + r * m, m, m);
-  texto('Confira a validade', bx + bq + 22, by + bq / 2 - 6, `600 25px ${F}`, LILAS);
-  texto('pelo QR code', bx + bq + 22, by + bq / 2 + 28, `600 25px ${F}`, LILAS);
+  texto('Confira a validade pelo QR code', X, BASE - 4, `600 26px ${F}`, LILAS);
 
-  // dados em linhas, ao lado da foto
-  const X = M + FW + 62, LARG = DIR - X;
+  // bloco de dados: nome e linhas, centrado na altura da foto
   const nome = nomeCarteirinha(p);
   let tam = 66; c.font = `800 ${tam}px ${F}`; while (tam > 50 && c.measureText(nome).width > LARG) { tam -= 4; c.font = `800 ${tam}px ${F}`; }
   const LN = quebrar(nome, `800 ${tam}px ${F}`, LARG, 2);
-  let y = FY + Math.round(tam * 0.74);
+  const TL = 37, PASSO = 54, FR = `700 ${TL}px ${F}`, FV = `500 ${TL}px ${F}`, FN = `800 ${TL}px ${F}`;
+  const linhas = [];
+  const mais = (rotulo, valor, max = 1, cor = '#fff', fonte = FV, depois = '') => { c.font = FR; const wr = c.measureText(rotulo).width + 12; linhas.push({ rotulo, wr, L: quebrar(valor, fonte, LARG, max, LARG - wr), cor, fonte, depois }); };
+  if (drt?.amigo) mais('Categoria:', 'Amigo do SATED');
+  else {
+    mais('DRT:', String(drt?.numero || '—'), 1, AMARELO4, FN, drt?.tipo ? `·  ${drt.tipo}` : '');
+    if (drt?.funcoes) mais(/[/,·]/.test(drt.funcoes) ? 'Funções:' : 'Função:', nomeBonito(drt.funcoes), 3);
+  }
+  mais('Matrícula:', p.id);
+  const altura = Math.round(tam * 0.74) + (LN.length - 1) * (tam + 6) + 30 + linhas.reduce((t, r) => t + PASSO + (r.L.length - 1) * (PASSO - 6), 0);
+  let y = Math.max(FY, FY + Math.round((FH - altura) / 2)) + Math.round(tam * 0.74);
   LN.forEach((l, k) => texto(l, X - 3, y + k * (tam + 6), `800 ${tam}px ${F}`, '#fff'));
   y += (LN.length - 1) * (tam + 6) + 30;
-  const TL = 37, PASSO = 54, FR = `700 ${TL}px ${F}`, FV = `500 ${TL}px ${F}`;
-  const linha = (rotulo, valor, max = 1, corValor = '#fff', fonteValor = FV) => {
-    y += PASSO; texto(rotulo, X, y, FR, '#fff'); const wr = c.measureText(rotulo).width + 12;
-    const L = quebrar(valor, fonteValor, LARG, max, LARG - wr);
-    L.forEach((l, k) => { if (k) y += PASSO - 6; texto(l, k ? X : X + wr, y, fonteValor, corValor); });
-  };
-  if (drt?.amigo) linha('Categoria:', 'Amigo do SATED');
-  else {
-    linha('DRT:', `${drt?.numero || '—'}`, 1, AMARELO4, `800 ${TL}px ${F}`);
-    if (drt?.tipo) { const wd = c.measureText('DRT:').width + 12; c.font = `800 ${TL}px ${F}`; const wn = c.measureText(String(drt?.numero || '—')).width; texto(`·  ${drt.tipo}`, X + wd + wn + 14, y, FV, '#fff'); }
-    if (drt?.funcoes) linha(/[/,·]/.test(drt.funcoes) ? 'Funções:' : 'Função:', nomeBonito(drt.funcoes), 3);
-  }
-  linha('Matrícula:', p.id);
+  linhas.forEach((r) => {
+    y += PASSO; texto(r.rotulo, X, y, FR, '#fff');
+    r.L.forEach((l, k) => { if (k) y += PASSO - 6; texto(l, k ? X : X + r.wr, y, r.fonte, r.cor); });
+    if (r.depois) { c.font = r.fonte; texto(r.depois, X + r.wr + c.measureText(r.L[0]).width + 14, y, FV, '#fff'); }
+  });
 
   // validade em destaque, no canto de baixo à direita
   if (sit?.temporaria) {
