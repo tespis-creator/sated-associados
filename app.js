@@ -57,6 +57,33 @@ const BLOQUEIO_TXT = 'A tesouraria não conseguiu confirmar o seu último pagame
 const pagEstado = (k) => { try { return JSON.parse(localStorage.getItem('sated_pag_' + k) || 'null'); } catch { return null; } };
 const pagSalvar = (k, v) => (v ? localStorage.setItem('sated_pag_' + k, JSON.stringify(v)) : localStorage.removeItem('sated_pag_' + k));
 
+// ---------- escolha do plano: Mensalidade ou Anuidade, com renovação automática no cartão ----------
+// taxa = true quando a pessoa precisa pagar a reassociação (vencida há mais de 90 dias).
+// Pela regra da assembleia, até C.isencaoRecorrenciaAte quem volta pela renovação automática não paga a taxa; depois dessa data, a automática some para quem deve a taxa.
+const PLANO_ID = { mensal: { unico: 'mensal', auto: 'amensal', taxa: 'rmensal' }, anual: { unico: 'anual', auto: 'aanual', taxa: 'ranual' } };
+function seletorPlano(box, o) {
+  const prod = (id) => PRODUTOS.find((x) => x.id === id);
+  const isencao = !!(C.isencaoRecorrenciaAte && hoje() <= C.isencaoRecorrenciaAte);
+  const podeAuto = !o.taxa || isencao;
+  const atual = Object.entries(PLANO_ID).find(([, v]) => Object.values(v).includes(o.inicial));
+  let per = atual ? atual[0] : null;
+  let auto = atual ? ['amensal', 'aanual'].includes(o.inicial) : podeAuto;
+  const id = () => (per ? (auto && podeAuto ? PLANO_ID[per].auto : o.taxa ? PLANO_ID[per].taxa : PLANO_ID[per].unico) : null);
+  const desenhar = () => {
+    const x = id() && prod(id());
+    box.innerHTML = `<div class="produtos">${[['mensal', 'Mensalidade', '30 dias de associação', 29.90], ['anual', 'Anuidade', '365 dias de associação', 299.90]].map(([k, nome, desc, v]) => `<button type="button" class="produto escolha${per === k ? ' indicado' : ''}" data-per="${k}" aria-pressed="${per === k}">
+        ${k === 'anual' ? '<span class="tag">Indicado para você</span>' : ''}
+        <div class="pnome">${nome}</div><div class="suave">${desc}</div><div class="preco">${moeda(v)}</div></button>`).join('')}</div>
+      ${podeAuto ? `<label class="opcao auto"><input type="checkbox" id="sp_auto"${auto ? ' checked' : ''}> <span><b>Renovar automaticamente no cartão de crédito</b><br><span class="suave">Cobrança pelo PagBank a cada ${per === 'anual' ? 'ano' : 'mês'}, sem precisar lembrar. Dá para cancelar quando quiser.${o.taxa ? ` Até ${dataBR(C.isencaoRecorrenciaAte)}, quem volta pela renovação automática não paga a taxa de reassociação.` : ''}</span></span></label>` : ''}
+      ${x ? `<div class="resumo-plano">${x.linhas.map(([n, v]) => `<div><span>${esc(n)}${x.recorrente ? ' automática' : ''}</span><b>${moeda(v)}</b></div>`).join('')}${x.linhas.length > 1 ? `<div class="total"><span>Total</span><b>${moeda(x.valor)}</b></div>` : ''}
+        ${o.taxa && !x.recorrente ? '<p class="suave">A taxa de reassociação vale para quem ficou mais de 90 dias sem pagar.</p>' : ''}</div>` : '<p class="suave">Escolha mensalidade ou anuidade para continuar.</p>'}`;
+    box.querySelectorAll('[data-per]').forEach((b) => (b.onclick = () => { per = b.dataset.per; desenhar(); o.mudou?.(id()); }));
+    const ca = box.querySelector('#sp_auto'); if (ca) ca.onchange = () => { auto = ca.checked; desenhar(); o.mudou?.(id()); };
+  };
+  desenhar();
+  return id;
+}
+
 // ---------- anexo: tira foto ou escolhe arquivo, reduz a imagem e envia na hora ----------
 const LIMITE_ANEXO = 10 * 1024 * 1024;
 async function reduzirImagem(f, lado = 1600) {
@@ -118,41 +145,46 @@ function campoAnexo(box, o) {
 function fluxoPagamento(el, o) {
   const st = pagEstado(o.chave) || { passo: o.inicial ? 'pagar' : 'plano', produto: o.inicial || o.indicados[0] || o.produtos[0].id };
   const salvar = () => pagSalvar(o.chave, st);
-  const prod = () => o.produtos.find((x) => x.id === st.produto) || o.produtos[0];
+  const prod = () => PRODUTOS.find((x) => x.id === st.produto) || o.produtos[0];
   const ORDEM = ['plano', 'pagar', 'confirmar'];
   const trilha = () => `<ol class="passos">${['Escolher o plano', 'Pagar', 'Avisar que pagou'].map((t, i) => {
     const k = ORDEM.indexOf(st.passo); return `<li class="${k > i ? 'feito' : k === i ? 'atual' : ''}"><span>${i + 1}</span>${t}</li>`; }).join('')}</ol>`;
   const desenhar = () => {
     const x = prod();
     if (st.passo === 'plano') {
-      el.innerHTML = trilha() + `<div class="produtos">${o.produtos.map((y) => `<label class="produto escolha${o.indicados.includes(y.id) ? ' indicado' : ''}">
-        ${o.indicados.includes(y.id) ? '<span class="tag">Indicado para você</span>' : ''}
-        <input type="radio" name="fp_plano" value="${y.id}"${y.id === st.produto ? ' checked' : ''}>
-        <div class="pnome">${esc(y.nome)}</div><div class="suave">${esc(y.desc)}</div><div class="preco">${moeda(y.valor)}</div></label>`).join('')}</div>
-        <div style="margin-top:12px"><button class="btn ok" id="fp_seguir">Continuar</button></div>`;
-      el.querySelector('#fp_seguir').onclick = () => { st.produto = el.querySelector('input[name=fp_plano]:checked')?.value || st.produto; st.passo = 'pagar'; st.aberto = false; salvar(); desenhar(); };
+      el.innerHTML = trilha() + `<div id="fp_sel"></div><div style="margin-top:12px"><button class="btn ok" id="fp_seguir">Continuar</button></div><div id="fp_rp"></div>`;
+      const escolhido = seletorPlano(el.querySelector('#fp_sel'), { taxa: !!o.taxa, inicial: st.escolheu ? st.produto : o.inicial || null, mudou: () => { el.querySelector('#fp_rp').innerHTML = ''; } });
+      el.querySelector('#fp_seguir').onclick = () => {
+        if (!escolhido()) return (el.querySelector('#fp_rp').innerHTML = msg('info', 'Escolha mensalidade ou anuidade para continuar.'));
+        st.produto = escolhido(); st.escolheu = true; st.passo = 'pagar'; st.aberto = false; st.forma = null; salvar(); desenhar();
+      };
       return;
     }
     if (st.passo === 'pagar') {
-      const pix = st.aberto && st.forma === 'pix' && C.pixChave && !x.recorrente ? pixPayload(C.pixChave, x.valor, o.txid) : null;
+      const temPix = C.pixChave && !x.recorrente;
+      const pix = temPix && st.qr ? pixPayload(C.pixChave, x.valor, o.txid) : null;
       let qrsvg = '';
       if (pix) { const q = qrcode(0, 'M'); q.addData(pix); q.make(); qrsvg = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); }
       el.innerHTML = trilha() + `<div class="cartao">
         <div class="linha"><div><div class="suave">Plano</div><b>${esc(x.nome)}</b> · ${moeda(x.valor)}</div>
           <div style="text-align:right"><button class="btn sec" id="fp_trocar">Trocar de plano</button></div></div>
-        ${st.aberto ? msg('info', `Aguardando pagamento${st.forma === 'pix' ? ' pelo Pix' : ' no PagBank'}. Quando terminar, volte aqui e toque em "Já paguei".`) : '<p>Escolha como pagar. O PagBank abre em outra aba e esta página fica esperando você voltar.</p>'}
+        ${st.aberto ? msg('info', `Aguardando pagamento${st.forma === 'pix' ? ' pelo Pix' : ' no PagBank'}. Quando terminar, volte aqui e toque em "Já paguei".`) : '<p>O PagBank abre em outra aba e esta página fica esperando você voltar.</p>'}
         <div class="drtacoes">
           <a class="btn ${st.aberto ? 'sec' : 'ok'}" id="fp_pagbank" href="${x.link}" target="_blank" rel="noopener">${x.recorrente ? 'Assinar no PagBank' : 'Pagar no PagBank'}</a>
-          ${C.pixChave && !x.recorrente ? '<button class="btn sec" id="fp_pix">Pagar com Pix</button>' : ''}
         </div>
+        <p class="suave">${x.recorrente ? 'A renovação automática é só no cartão de crédito e pode ser cancelada quando quiser.' : 'No PagBank dá para pagar com cartão (em até 18x), Pix, débito ou boleto.'}</p>
+        ${temPix ? `<div class="pixtexto"><b>Prefere Pix direto?</b> Chave ${esc(C.pixChaveExibir || C.pixChave)} (SATED/PR) · valor ${moeda(x.valor)}.
+          <span class="pixacoes"><button type="button" class="link" id="fp_chave">Copiar chave</button> · <button type="button" class="link" id="fp_qr">${st.qr ? 'Esconder QR code' : 'Mostrar QR code'}</button></span>
+          <div class="suave">Pagando por Pix, envie o comprovante no próximo passo.</div></div>` : ''}
         ${pix ? `<div class="pixcard" style="margin-top:12px"><div class="qrpix">${qrsvg}</div><div>
-          <p class="suave">Leia o QR code no app do seu banco ou copie o código. Chave Pix: <b>${esc(C.pixChaveExibir || C.pixChave)}</b> (SATED/PR).</p>
-          <textarea readonly rows="3">${esc(pix)}</textarea><button class="btn" id="fp_copia">Copiar código Pix</button></div></div>` : ''}
-        <p class="suave">No PagBank dá para pagar com cartão (em até 18x), Pix, débito ou boleto.${x.recorrente ? ' A opção automática é só no cartão de crédito e pode ser cancelada quando quiser.' : ''}</p>
+          <p class="suave">Leia o QR code no app do seu banco ou copie o código, que já vem com o valor.</p>
+          <textarea readonly rows="3">${esc(pix)}</textarea><button class="btn sec" id="fp_copia">Copiar código Pix</button></div></div>` : ''}
         <div class="paguei"><button class="btn ${st.aberto ? 'ok' : 'sec'}" id="fp_paguei">Já paguei</button></div></div>`;
       el.querySelector('#fp_trocar').onclick = () => { st.passo = 'plano'; salvar(); desenhar(); };
       el.querySelector('#fp_pagbank').onclick = () => { st.aberto = true; st.forma = 'pagbank'; salvar(); setTimeout(desenhar, 400); };
-      const bp = el.querySelector('#fp_pix'); if (bp) bp.onclick = () => { st.aberto = true; st.forma = 'pix'; salvar(); desenhar(); };
+      const usouPix = () => { st.aberto = true; st.forma = 'pix'; salvar(); };
+      const bk = el.querySelector('#fp_chave'); if (bk) bk.onclick = async () => { await navigator.clipboard.writeText(C.pixChave).catch(() => {}); usouPix(); desenhar(); el.querySelector('#fp_chave').textContent = 'Chave copiada!'; };
+      const bq = el.querySelector('#fp_qr'); if (bq) bq.onclick = () => { st.qr = !st.qr; if (st.qr) usouPix(); else salvar(); desenhar(); };
       const bc = el.querySelector('#fp_copia'); if (bc) bc.onclick = async () => { await navigator.clipboard.writeText(pix).catch(() => {}); bc.textContent = 'Copiado!'; };
       el.querySelector('#fp_paguei').onclick = () => { st.passo = 'confirmar'; st.forma = st.forma || 'pagbank'; salvar(); desenhar(); };
       return;
@@ -401,6 +433,7 @@ async function telaMinha() {
     const situ = sit?.situacao || 'Nunca associado';
     fluxoPagamento(fl, {
       chave: p.id, produtos: PRODUTOS, indicados: PRODUTOS.filter((x) => x.para.includes(situ)).map((x) => x.id), txid: p.id, pasta: p.id,
+      taxa: ['Inativo', 'Nunca associado'].includes(situ),
       informar: (d) => sb.rpc('informar_pagamento', { d }),
       feito: () => telaMinha(),
     });
@@ -1068,10 +1101,8 @@ function telaAssociese() {
   <div class="cartao">
     <h2 style="margin-top:0">Seus dados</h2>
     <label for="a_nome">Nome completo *</label><input id="a_nome" required maxlength="150" autocomplete="name">
-    <div class="linha">
-      <div><label for="a_social">Nome social</label><input id="a_social" maxlength="150"></div>
-      <div><label for="a_art">Nome artístico</label><input id="a_art" maxlength="150"></div>
-    </div>
+    <label for="a_art">Nome artístico <span class="suave">· opcional, é o que aparece em destaque na carteirinha</span></label><input id="a_art" maxlength="150">
+    <details class="termos" style="margin-top:12px"><summary>Uso nome social</summary><label for="a_social">Nome social</label><input id="a_social" maxlength="150"></details>
     <div class="linha">
       <div><label for="a_cpf">CPF *</label><input id="a_cpf" required inputmode="numeric" maxlength="14" placeholder="000.000.000-00"></div>
       <div><label for="a_cel">Celular com DDD *</label><input id="a_cel" required inputmode="tel" maxlength="16" placeholder="(41) 99999-9999" autocomplete="tel"></div>
@@ -1103,10 +1134,8 @@ function telaAssociese() {
 
   <div class="cartao">
     <h2 style="margin-top:0">Como quer pagar</h2>
-    <div class="produtos">${planos.map((x, i) => `<label class="produto escolha${i === 0 ? ' indicado' : ''}">
-      <input type="radio" name="a_plano" value="${x.id}"${i === 0 ? ' checked' : ''}>
-      <div class="pnome">${esc(x.nome)}</div><div class="suave">${esc(x.desc)}</div><div class="preco">${moeda(x.valor)}</div></label>`).join('')}</div>
-    <p class="suave">O pagamento é feito na próxima tela (PagBank ou Pix). As opções automáticas são só no cartão de crédito e podem ser canceladas quando quiser.</p>
+    <div id="a_sel"></div>
+    <p class="suave">O pagamento é feito na próxima tela, pelo PagBank ou por Pix.</p>
   </div>
 
   <div class="cartao">
@@ -1127,9 +1156,7 @@ function telaAssociese() {
   $('a_cpf').oninput = (e) => (e.target.value = mascCpf(e.target.value));
   $('a_cel').oninput = (e) => (e.target.value = mascCel(e.target.value));
   document.querySelectorAll('input[name=a_drt]').forEach((r) => (r.onchange = () => { $('a_drtcampos').hidden = r.value !== 'sim' || !r.checked; }));
-  document.querySelectorAll('input[name=a_plano]').forEach((r) => (r.onchange = () => {
-    document.querySelectorAll('.produto.escolha').forEach((el) => el.classList.toggle('indicado', el.querySelector('input').checked));
-  }));
+  const planoEscolhido = seletorPlano($('a_sel'), { taxa: false, inicial: null });
 
   $('fa').onsubmit = async (e) => {
     e.preventDefault();
@@ -1139,7 +1166,7 @@ function telaAssociese() {
       nome: $('a_nome').value.trim(), nome_social: $('a_social').value.trim(), nome_artistico: $('a_art').value.trim(),
       cpf: $('a_cpf').value, celular: $('a_cel').value, email: $('a_email').value.trim(), cidade: $('a_cid').value.trim(), uf: $('a_uf').value,
       tem_drt: drt, drt_numero: $('a_drtn').value.trim(), drt_funcoes: $('a_drtf').value.trim(), drt_data: $('a_drtd').value,
-      plano: document.querySelector('input[name=a_plano]:checked')?.value, aceite_termos: $('a_aceite').checked, aceita_comunicacoes: $('a_com').checked,
+      plano: planoEscolhido(), aceite_termos: $('a_aceite').checked, aceita_comunicacoes: $('a_com').checked,
     };
     const falta = [];
     if (d.nome.split(/\s+/).length < 2) falta.push('nome completo');
@@ -1149,6 +1176,7 @@ function telaAssociese() {
     if (d.cidade.length < 2) falta.push('cidade');
     if (!drt) falta.push('se tem DRT');
     if (drt === 'sim' && !d.drt_numero) falta.push('número do DRT');
+    if (!d.plano) falta.push('mensalidade ou anuidade');
     if (!d.aceite_termos) falta.push('aceite dos termos');
     if (falta.length) return (out.innerHTML = msg('erro', 'Falta preencher: ' + falta.join(', ') + '.'));
     const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;

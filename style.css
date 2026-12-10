@@ -184,3 +184,15 @@ ol.passos li.feito { background: var(--ok-bg); color: var(--ok); }
 .carteirinha .foto.ini{display:grid;place-items:center;font-weight:800;font-size:20px;color:#fff;border-style:dashed;border-color:rgba(255,255,255,.5)}
 .fotoctl{margin:12px 0 4px}
 @media (max-width:720px){.carteirinha .foto{width:52px;height:52px}.carteirinha .nome{font-size:19px}}
+/* escolha do plano em dois cartões */
+button.produto{font:inherit;text-align:left;color:inherit}
+button.produto.escolha:focus-visible{outline:3px solid var(--roxo-100)}
+label.opcao.auto{background:var(--roxo-50);border:1.5px solid var(--roxo-100);border-radius:14px;padding:12px 14px;margin-top:12px}
+.resumo-plano{margin-top:12px;border-top:1px dashed var(--linha);padding-top:10px}
+.resumo-plano>div{display:flex;justify-content:space-between;gap:12px;padding:3px 0}
+.resumo-plano .total{border-top:1px solid var(--linha);margin-top:4px;padding-top:8px;font-size:18px}
+.resumo-plano .total b{color:var(--roxo-700)}
+/* Pix como linha de texto */
+.pixtexto{margin-top:6px;padding:12px 14px;border-radius:12px;background:var(--roxo-50);font-size:15px}
+.pixtexto .pixacoes{display:block;margin:4px 0}
+button.link{background:none;border:0;padding:0;font:inherit;font-weight:700;color:var(--roxo-600);text-decoration:underline;cursor:pointer}
