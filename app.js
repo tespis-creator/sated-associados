@@ -367,7 +367,7 @@ async function telaMinha() {
   ${voto ? '<p class="suave" style="text-align:center">A situação de quem vota é conferida antes do início da assembleia.</p>' : ''}
   ${ativo ? `<p class="suave" style="text-align:center">Quem ler o QR code vê só seu nome, o DRT mostrado, as funções e a situação do dia.</p>
      <div style="text-align:center;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn ok" id="cheia">Ver em tela cheia</button><button class="btn sec" id="pdfcel">Baixar carteirinha</button><button class="btn sec" id="compart" hidden>Compartilhar</button>${C.carteirinhaFisica ? '<button class="btn sec" id="pedir">Pedir carteirinha física</button>' : ''}</div>` : ''}
-  ${ativo ? '<p class="suave" style="text-align:center">A carteirinha baixada tem o formato de um cartão, abre no celular e pode ser enviada por WhatsApp ou e-mail. <a href="#" id="pdf">Versão para imprimir</a></p>' : ''}
+  ${ativo ? '<p class="suave" style="text-align:center">A carteirinha baixada tem frente e verso, abre no celular e pode ser enviada por WhatsApp ou e-mail. <a href="#" id="pdf">Versão para imprimir (frente e verso numa folha)</a></p>' : ''}
   <div id="rped"></div>
   ${ped?.length ? `<p class="suave">Pedidos de carteirinha: ${ped.map((x) => `${esc(x.tipo)} · ${esc(x.status)} · ${dataBR(x.criado_em)}`).join('; ')}</p>` : ''}
 
@@ -401,7 +401,7 @@ async function telaMinha() {
   const bpdf = document.getElementById('pdf');
   if (bpdf) bpdf.onclick = async (ev) => {
     ev.preventDefault();
-    try { await baixarPDF(p, sitCart, drtCart(sel ? +sel.value : 0)); } catch (e) { document.getElementById('rped').innerHTML = erro(e); }
+    try { await baixarPDF(p, sitCart, drtCart(sel ? +sel.value : 0), foto); } catch (e) { document.getElementById('rped').innerHTML = erro(e); }
   };
   const bcel = document.getElementById('pdfcel'), bcomp = document.getElementById('compart');
   const bch = document.getElementById('cheia');
@@ -557,76 +557,36 @@ async function telaDrt() {
   });
 }
 
+// Carteirinha na tela: frente e verso desenhados em canvas; toque vira o cartão.
+let seqCart = 0;
 function carteirinhaHTML(p, sit, drt, extra = {}) {
-  const url = extra.url || `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
-  const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
-  return `<div class="carteirinha">
-    <div class="topo">SATED/PR<small>${drt?.amigo ? 'Amigo do SATED' : 'Associado(a)'}</small></div>
-    <div class="corpo"><div class="dados">
-      <div class="ident">${extra.foto === undefined ? '' : extra.foto ? `<img class="foto" src="${extra.foto}" alt="Foto">` : `<span class="foto ini">${esc(iniciais(nomeCarteirinha(p)))}</span>`}
-      <div><div class="nome">${esc(nomeCarteirinha(p))}</div></div></div>
-      ${drt?.amigo ? '<div style="margin-top:8px"></div>' : `<div style="margin-top:8px">DRT <b>${esc(drt?.numero || '—')}</b>${drt?.tipo ? ` <span class="suave">· ${esc(drt.tipo)}</span>` : ''}</div>`}
-      ${drt?.funcoes ? `<div class="suave" style="font-size:13px">${esc(drt.funcoes)}</div>` : ''}
-      <div class="validade">${sit.temporaria ? `${selo('Temporária')} <small class="aguarda">aguardando confirmação</small>` : `<span class="suave">Válido até</span> <b>${mesAno(sit.valido_ate)}</b>`}</div>
-      ${extra.voto ? `<div class="voto">Apto(a) a votar · assembleia de ${dataBR(extra.voto).slice(0, 5)}</div>` : ''}
-    </div><div class="qr">${qr.createSvgTag({ cellSize: 3, margin: 0, scalable: true })}</div></div>
-    <div class="rodape">${esc(extra.rodape || `Matrícula ${p.id}`)} · confira a validade pelo QR code</div></div>`;
+  const id = 'cart' + ++seqCart;
+  setTimeout(async () => {
+    const box = document.getElementById(id); if (!box) return;
+    try {
+      const { f, v } = await carteirinhaPNG(p, sit, drt, extra.foto || null, { url: extra.url, rodape: extra.rodape });
+      if (!document.getElementById(id)) return;
+      box.querySelector('.cv-f').src = f.cv.toDataURL('image/png');
+      box.querySelector('.cv-v').src = v.cv.toDataURL('image/png');
+      box.querySelector('.cv-v').alt = `Verso da carteirinha: ${v.palavra}`;
+      box.classList.add('pronta');
+    } catch (e) { console.error(e); box.outerHTML = msg('erro', 'Não foi possível desenhar a carteirinha. Recarregue a página.'); return; }
+    const dica = box.nextElementSibling;
+    const virar = () => { const v = box.classList.toggle('virada'); if (dica?.classList.contains('cv-dica')) dica.textContent = v ? 'Toque na carteirinha para ver a frente' : 'Toque na carteirinha para ver o verso'; };
+    box.onclick = virar;
+    box.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); virar(); } };
+  });
+  const desc = `Carteirinha de ${nomeCarteirinha(p)}${drt?.amigo ? ', Amigo do SATED' : drt?.numero ? `, DRT ${drt.numero}` : ''}, ${sit?.temporaria ? 'temporária, aguardando confirmação' : `em dia até ${mesAno(sit?.valido_ate)}`}`;
+  return `<div class="cartvira" id="${id}" role="button" tabindex="0" aria-label="${esc(desc)}. Toque para virar.">
+    <div class="cv-in"><img class="cv-f" alt="${esc(desc)}"><img class="cv-v" alt="Verso da carteirinha"></div></div>
+    <p class="cv-dica">Toque na carteirinha para ver o verso</p>
+    ${extra.voto ? `<p style="text-align:center;margin:4px 0 0"><span class="voto">Apto(a) a votar · assembleia de ${dataBR(extra.voto).slice(0, 5)}</span></p>` : ''}`;
 }
 
-// ---------- PDF da carteirinha (desenho vetorial, tamanho real 85,6 × 54 mm numa folha A4) ----------
+// ---------- PDFs da carteirinha (jsPDF carregado sob demanda) ----------
 function carregarScript(src) {
   return new Promise((ok, falha) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => falha(new Error('Não foi possível carregar o gerador de PDF.')); document.head.appendChild(s); });
 }
-async function baixarPDF(p, sit, drt) {
-  if (!window.jspdf) await carregarScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js');
-  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
-  const W = 85.6, H = 54, x = (210 - W) / 2, y = 30, R = 3.5;
-  const ROXO = [79, 29, 135], ROXO_ESC = [42, 15, 74], AMARELO = [255, 200, 30], AMARELO_CLARO = [255, 212, 71];
-  // linhas de corte
-  doc.setDrawColor(190); doc.setLineDashPattern([1.2, 1.2], 0); doc.setLineWidth(0.2);
-  doc.line(x - 8, y, x - 2, y); doc.line(x + W + 2, y, x + W + 8, y); doc.line(x - 8, y + H, x - 2, y + H); doc.line(x + W + 2, y + H, x + W + 8, y + H);
-  doc.line(x, y - 8, x, y - 2); doc.line(x + W, y - 8, x + W, y - 2); doc.line(x, y + H + 2, x, y + H + 8); doc.line(x + W, y + H + 2, x + W, y + H + 8);
-  doc.setLineDashPattern([], 0);
-  // fundo: amarelo inteiro, roxo por cima deixando a faixa do rodapé
-  doc.setFillColor(...AMARELO); doc.roundedRect(x, y, W, H, R, R, 'F');
-  doc.setFillColor(...ROXO); doc.roundedRect(x, y, W, H - 8, R, R, 'F'); doc.rect(x, y + H - 8 - R, W, R, 'F');
-  // cabeçalho
-  doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text('SATED/PR', x + 5, y + 7.5);
-  doc.setTextColor(...AMARELO_CLARO); doc.setFontSize(5.5); doc.text(drt?.amigo ? 'AMIGO DO SATED' : 'ASSOCIADO(A)', x + W - 5, y + 7.5, { align: 'right' });
-  // dados
-  const larg = 50; let ty = y + 15;
-  doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11.5);
-  const nome = doc.splitTextToSize(nomeCarteirinha(p), larg).slice(0, 2); doc.text(nome, x + 5, ty); ty += nome.length * 4.6;
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(225, 215, 240);
-  ty += 1.2;
-  doc.setFontSize(8); doc.setTextColor(255);
-  if (!drt?.amigo) doc.text('DRT ', x + 5, ty);
-  const wDrt = doc.getTextWidth('DRT '); if (!drt?.amigo) { doc.setFont('helvetica', 'bold'); doc.setTextColor(...AMARELO_CLARO); doc.text(String(drt?.numero || '—'), x + 5 + wDrt, ty); }
-  if (drt?.tipo) { const wn = doc.getTextWidth(String(drt?.numero || '—')); doc.setFont('helvetica', 'normal'); doc.setTextColor(225, 215, 240); doc.text(' · ' + drt.tipo, x + 5 + wDrt + wn, ty); }
-  ty += 3.4;
-  if (drt?.funcoes) { doc.setFont('helvetica', 'normal'); doc.setFontSize(5.8); doc.setTextColor(225, 215, 240); const f = doc.splitTextToSize(drt.funcoes, larg).slice(0, 2); doc.text(f, x + 5, ty); ty += f.length * 2.6; }
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(255);
-  if (sit?.temporaria) { doc.text('Temporária · ', x + 5, y + H - 11); const wt = doc.getTextWidth('Temporária · '); doc.setTextColor(...AMARELO_CLARO); doc.text('aguardando confirmação', x + 5 + wt, y + H - 11); }
-  else {
-  doc.text('Válido até ', x + 5, y + H - 11);
-  const ws = doc.getTextWidth('Válido até '); doc.setTextColor(...AMARELO_CLARO); doc.text(mesAno(sit?.valido_ate), x + 5 + ws, y + H - 11);
-  }
-  // QR
-  const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
-  const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
-  const n = qr.getModuleCount(), lado = 21, qx = x + W - 5 - lado, qy = y + 13, m = (lado - 3) / n;
-  doc.setFillColor(255); doc.roundedRect(qx, qy, lado, lado, 2, 2, 'F');
-  doc.setFillColor(0);
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) doc.rect(qx + 1.5 + c * m, qy + 1.5 + r * m, m + 0.02, m + 0.02, 'F');
-  // rodapé
-  doc.setTextColor(...ROXO_ESC); doc.setFont('helvetica', 'bold'); doc.setFontSize(5.8);
-  doc.text(`Matrícula ${p.id} · confira a validade pelo QR code`, x + 5, y + H - 3.2);
-  // instruções na folha
-  doc.setTextColor(90); doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
-  doc.text(['Carteirinha de associado(a) do SATED/PR · tamanho real para impressão.', 'Recorte nas marcas. A situação vale no momento em que o QR code for lido.', `Gerado em ${dataBR(hoje())}.`], 105, y + H + 16, { align: 'center' });
-  doc.save(`carteirinha-sated-${(drt?.numero || p.id)}.pdf`);
-}
-
 // ---------- foto da carteirinha: selfie ou arquivo, recorte quadrado no centro, guardada na pasta da própria pessoa ----------
 const caminhoFoto = (p) => `${p.id}/foto.jpg`;
 const blobParaDataURL = (b) => new Promise((ok, falha) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = falha; r.readAsDataURL(b); });
@@ -673,119 +633,157 @@ async function ligarFoto(p, box, mudou) {
   if (data && data.size) { tem = true; mudou(await blobParaDataURL(data)); desenhar(); }
 }
 
-// ---------- carteirinha para o celular: desenhada em alta resolução (1080 × 1920) e guardada num PDF de uma página ----------
+// ---------- carteirinha: frente (roxo limpo) e verso (letreiro), desenhadas em canvas 1712 × 1080 (proporção de cartão, 85,6 × 54 mm) ----------
 function carregarImagem(src) { return new Promise((ok, falha) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => falha(new Error('Não foi possível ler a foto.')); im.src = src; }); }
 const nomeBonito = (t) => String(t || '').toLowerCase().replace(/(^|[\s/·,(-])([a-zà-ú])(?=[a-zà-ú]{2})/g, (m, a, b) => a + b.toUpperCase());
 // Funções no formato de frase: "CONTRA REGRA / CENOTECNICO" vira "Contra regra, cenotecnico".
 const funcoesFrase = (t) => { const x = String(t || '').split(/\s*[\/,·|]\s*/).filter(Boolean).map((f) => f.toLowerCase()).join(', '); return x.charAt(0).toUpperCase() + x.slice(1); };
-async function desenharCarteirinha(p, sit, drt, foto) {
-  // Conceito: ingresso de espetáculo. Corpo roxo com a pessoa; canhoto amarelo destacável com a validade e o QR code.
-  // A linha de destaque usa as bolinhas amarelas do logo. Proporção de cartão (85,6 × 54 mm).
-  const W = 1712, H = 1080, M = 80, F = '"Plus Jakarta Sans", system-ui, sans-serif';
-  await Promise.all(['500 30px', '600 30px', '700 30px', '800 30px'].map((f) => document.fonts.load(`${f} "Plus Jakarta Sans"`))).catch(() => {});
-  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-  const c = cv.getContext('2d');
-  const ROXO = '#4a176b', ROXO_ESC = '#2e0c45', AMARELO = '#f5be33', LILAS = '#d9c8ea', LILAS2 = 'rgba(217,200,234,.62)';
-  const caixa = (x, y, w, h, r) => { c.beginPath(); c.roundRect(x, y, w, h, r); };
-  const texto = (t, x, y, fonte, cor, alinhar = 'left') => { c.font = fonte; c.fillStyle = cor; c.textAlign = alinhar; c.fillText(t, x, y); };
-  const quebrar = (t, fonte, larg, max) => { c.font = fonte; const L = []; let atual = '';
-    for (const pal of String(t || '').split(/\s+/)) { const tent = atual ? atual + ' ' + pal : pal; if (c.measureText(tent).width <= larg || !atual) atual = tent; else { L.push(atual); atual = pal; } }
-    if (atual) L.push(atual);
-    if (L.length > max) { L.length = max; let u = L[max - 1]; while (u.length > 1 && c.measureText(u + '…').width > larg) u = u.slice(0, -1); L[max - 1] = u + '…'; }
-    return L; };
-  const SW = 470, SX = W - SW; // canhoto
-
-  // silhueta do ingresso: cantos arredondados e os dois recortes na linha de destaque
-  caixa(0, 0, W, H, 56); c.clip();
-  let g = c.createLinearGradient(0, 0, SX, H); g.addColorStop(0, ROXO); g.addColorStop(1, ROXO_ESC);
-  c.fillStyle = g; c.fillRect(0, 0, SX, H);
-  c.fillStyle = AMARELO; c.fillRect(SX, 0, SW, H);
-  c.save(); c.globalCompositeOperation = 'destination-out';
-  c.beginPath(); c.arc(SX, 0, 40, 0, 7); c.arc(SX, H, 40, 0, 7); c.fill(); c.restore();
-  for (let y = 78; y <= H - 70; y += 38) { c.fillStyle = AMARELO; c.beginPath(); c.arc(SX - 26, y, 7, 0, 7); c.fill(); }
-
-  // ---- corpo ----
-  const LX = M, RX = SX - 72; // margens do corpo
-  const AL = 118;
-  try { const lg = await carregarImagem('logo-branco.png?v=1'); c.drawImage(lg, LX - 3, 70, AL * lg.width / lg.height, AL); }
-  catch { texto('SATED/PR', LX, 150, `800 60px ${F}`, '#fff'); }
-  texto(drt?.amigo ? 'Carteira de amigo do SATED' : 'Carteira de associado(a)', RX, 112, `600 32px ${F}`, LILAS, 'right');
-
-  // foto
-  const FW = 350, FH = 438, RF = 30, FY = Math.round(200 + (H - 150 - 200 - FH) / 2); // centrado entre o cabeçalho e o nome do sindicato
-  c.save(); caixa(LX, FY, FW, FH, RF); c.clip();
-  if (foto) {
-    const im = await carregarImagem(foto); const prop = FW / FH;
-    const sw = Math.min(im.width, im.height * prop), sh = sw / prop;
-    c.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, LX, FY, FW, FH);
-  } else {
-    c.fillStyle = 'rgba(255,255,255,.08)'; c.fillRect(LX, FY, FW, FH);
-    texto(iniciais(nomeCarteirinha(p)), LX + FW / 2, FY + FH / 2 + 50, `800 140px ${F}`, LILAS, 'center');
-  }
-  c.restore();
-
-  // dados ao lado da foto, alinhados pelo topo da foto
-  const X = LX + FW + 56, LARG = RX - X;
-  const nome = nomeCarteirinha(p);
-  let tam = 70; c.font = `800 ${tam}px ${F}`; while (tam > 52 && c.measureText(nome).width > LARG) { tam -= 4; c.font = `800 ${tam}px ${F}`; }
-  const LN = quebrar(nome, `800 ${tam}px ${F}`, LARG, 2);
-  let y = FY + Math.round(tam * 0.76);
-  LN.forEach((l, k) => texto(l, X - 3, y + k * (tam + 4), `800 ${tam}px ${F}`, '#fff'));
-  y += (LN.length - 1) * (tam + 4);
-  if (drt?.amigo) { y += 66; texto('Amigo do SATED', X, y, `700 40px ${F}`, AMARELO); }
+const CART = { W: 1712, H: 1080, F: '"Plus Jakarta Sans", system-ui, sans-serif', ROXO_ESC: '#2e0c45', AMARELO: '#f5be33', LILAS: '#d9c8ea',
+  SIND: 'Sindicato dos Artistas e Técnicos em Espetáculos de Diversões do Paraná' };
+const urlCarteirinha = (p, drt) => `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
+// palavra do verso: segue o DRT mostrado
+const palavraVerso = (drt) => drt?.amigo ? 'AMIGO(A)' : drt?.tipo === 'Técnico' ? 'TÉCNICO(A)' : drt?.tipo === 'Artista' ? 'ARTISTA' : 'ASSOCIADO(A)';
+async function fontesCarteirinha() { await Promise.all(['500 30px', '600 30px', '700 30px', '800 30px'].map((f) => document.fonts.load(`${f} "Plus Jakarta Sans"`))).catch(() => {}); }
+function telaCart(quadrado) {
+  const { W, H, F } = CART, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d');
+  const u = { c, cv,
+    caixa: (x, y, w, h, r) => { c.beginPath(); c.roundRect(x, y, w, h, r); },
+    texto: (t, x, y, fonte, cor, al = 'left', esp = 0) => { c.font = fonte; c.fillStyle = cor; c.textAlign = al; c.letterSpacing = esp + 'px'; c.fillText(t, x, y); c.letterSpacing = '0px'; },
+    quebrar: (t, fonte, larg, max) => { c.font = fonte; const L = []; let a = '';
+      for (const p of String(t || '').split(/\s+/)) { const x = a ? a + ' ' + p : p; if (c.measureText(x).width <= larg || !a) a = x; else { L.push(a); a = p; } }
+      if (a) L.push(a); if (L.length > max) { L.length = max; let z = L[max - 1]; while (z.length > 1 && c.measureText(z + '…').width > larg) z = z.slice(0, -1); L[max - 1] = z + '…'; } return L; },
+    ajustar: (t, peso, max, min, larg) => { let s = max; c.font = `${peso} ${s}px ${F}`; while (s > min && c.measureText(t).width > larg) { s -= 2; c.font = `${peso} ${s}px ${F}`; } return s; },
+  };
+  u.caixa(0, 0, W, H, quadrado ? 0 : 56); c.clip(); // na versão para imprimir, cantos retos (o corte arredonda)
+  return u;
+}
+// Frente: fundo roxo, selo amarelo com a validade, foto redonda, nome, DRT e QR code.
+async function desenharCarteirinha(p, sit, drt, foto, extra = {}) {
+  const { W, H, F, ROXO_ESC, AMARELO, LILAS } = CART;
+  await fontesCarteirinha();
+  const u = telaCart(extra.quadrado), c = u.c;
+  const g = c.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#6a2287'); g.addColorStop(1, ROXO_ESC); c.fillStyle = g; c.fillRect(0, 0, W, H);
+  c.fillStyle = 'rgba(255,255,255,.05)'; c.beginPath(); c.arc(W - 120, -60, 420, 0, 7); c.fill();
+  try { const lg = await carregarImagem('logo-branco.png?v=1'); c.drawImage(lg, 74, 66, 104 * lg.width / lg.height, 104); }
+  catch { u.texto('SATED/PR', 76, 150, `800 60px ${F}`, '#fff'); }
+  // selo de situação
+  const selo = sit?.temporaria ? 'TEMPORÁRIA · AGUARDANDO CONFIRMAÇÃO' : `EM DIA ATÉ ${mesAno(sit?.valido_ate)}`;
+  c.font = `800 30px ${F}`; c.letterSpacing = '2px'; const sw = c.measureText(selo).width + 64; c.letterSpacing = '0px';
+  c.fillStyle = AMARELO; u.caixa(W - 76 - sw, 82, sw, 68, 34); c.fill();
+  u.texto(selo, W - 76 - sw / 2, 128, `800 30px ${F}`, ROXO_ESC, 'center', 2);
+  // foto redonda (ou iniciais) com aro amarelo
+  const FX = 76, FY = 330, FL = 400;
+  c.save(); c.beginPath(); c.arc(FX + FL / 2, FY + FL / 2, FL / 2, 0, 7); c.clip();
+  if (foto) { const im = await carregarImagem(foto); const s = Math.min(im.width, im.height); c.drawImage(im, (im.width - s) / 2, (im.height - s) / 2, s, s, FX, FY, FL, FL); }
+  else { c.fillStyle = 'rgba(255,255,255,.1)'; c.fillRect(FX, FY, FL, FL); u.texto(iniciais(nomeCarteirinha(p)), FX + FL / 2, FY + FL / 2 + 38, `800 110px ${F}`, LILAS, 'center'); }
+  c.restore(); c.strokeStyle = AMARELO; c.lineWidth = 8; c.beginPath(); c.arc(FX + FL / 2, FY + FL / 2, FL / 2 + 4, 0, 7); c.stroke();
+  // nome, DRT e funções
+  const QL = 360, QX = W - 76 - QL - 30, X = FX + FL + 64, LARG = QX - X - 60;
+  const nome = nomeCarteirinha(p), tn = u.ajustar(nome, 800, 76, 50, LARG);
+  const LN = u.quebrar(nome, `800 ${tn}px ${F}`, LARG, 2); let y = FY + 90 + tn * 0.5;
+  LN.forEach((l, k) => u.texto(l, X - 3, y + k * (tn + 4), `800 ${tn}px ${F}`, '#fff')); y += (LN.length - 1) * (tn + 4);
+  if (drt?.amigo) { y += 72; u.texto('Amigo do SATED', X, y, `700 44px ${F}`, AMARELO); }
   else {
-    y += 74; texto(`DRT ${drt?.numero || '—'}`, X, y, `800 46px ${F}`, AMARELO);
-    if (drt?.tipo) { c.font = `800 46px ${F}`; const w = c.measureText(`DRT ${drt?.numero || '—'}`).width; texto(drt.tipo, X + w + 22, y, `500 34px ${F}`, LILAS); }
-    if (drt?.funcoes) { y += 26; quebrar(funcoesFrase(drt.funcoes), `500 33px ${F}`, LARG, 3).forEach((l) => { y += 46; texto(l, X, y, `500 33px ${F}`, LILAS); }); }
+    y += 76; u.texto(`DRT ${drt?.numero || '—'}`, X, y, `800 50px ${F}`, AMARELO);
+    if (drt?.tipo) { c.font = `800 50px ${F}`; const w = c.measureText(`DRT ${drt?.numero || '—'}`).width; u.texto('· ' + drt.tipo, X + w + 18, y, `600 34px ${F}`, LILAS); }
+    if (drt?.funcoes) u.quebrar(funcoesFrase(drt.funcoes), `500 33px ${F}`, LARG, 2).forEach((l) => { y += 48; u.texto(l, X, y, `500 33px ${F}`, LILAS); });
   }
-
-  // nome completo do sindicato, na base do corpo
-  const SIND = quebrar('Sindicato dos Artistas e Técnicos em Espetáculos de Diversões do Paraná', `500 27px ${F}`, RX - LX, 2);
-  SIND.forEach((l, k) => texto(l, LX, H - 78 - (SIND.length - 1 - k) * 38, `500 27px ${F}`, LILAS2));
-
-  // ---- canhoto ----
-  const CX = SX + SW / 2;
-  if (sit?.temporaria) {
-    texto('Situação', CX, 132, `600 30px ${F}`, ROXO, 'center');
-    texto('Temporária', CX, 204, `800 62px ${F}`, ROXO_ESC, 'center');
-    texto('aguardando confirmação', CX, 248, `500 26px ${F}`, ROXO, 'center');
-  } else {
-    texto('Válido até', CX, 132, `600 30px ${F}`, ROXO, 'center');
-    texto(mesAno(sit?.valido_ate), CX, 222, `800 84px ${F}`, ROXO_ESC, 'center');
-  }
-  const LQ = 270, bq = LQ + 36, bx = CX - bq / 2, by = 320;
-  c.fillStyle = '#fff'; caixa(bx, by, bq, bq, 26); c.fill();
-  const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
-  const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
-  const n = qr.getModuleCount(), m = Math.floor(LQ / n), lq = m * n, ox = bx + (bq - lq) / 2, oy = by + (bq - lq) / 2;
-  c.fillStyle = ROXO_ESC; for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) c.fillRect(ox + k * m, oy + r * m, m, m);
-  texto('Leia para conferir', CX, by + bq + 58, `600 28px ${F}`, ROXO, 'center');
-  texto('a situação de hoje', CX, by + bq + 96, `600 28px ${F}`, ROXO, 'center');
-  texto(`Matrícula ${p.id}`, CX, H - 78, `700 28px ${F}`, ROXO_ESC, 'center');
-  return { cv, qr: { x: bx, y: by, l: bq }, url, W, H };
+  // QR code
+  const url = extra.url || urlCarteirinha(p, drt);
+  const QY = 345, qb = { x: QX - 30, y: QY - 30, l: QL + 60 };
+  c.fillStyle = '#fff'; u.caixa(qb.x, qb.y, qb.l, qb.l, 34); c.fill();
+  const q = qrcode(0, 'M'); q.addData(url); q.make();
+  const n = q.getModuleCount(), m = Math.floor(QL / n), lq = m * n, ox = QX + (QL - lq) / 2, oy = QY + (QL - lq) / 2;
+  c.fillStyle = ROXO_ESC; for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) c.fillRect(ox + k * m, oy + r * m, m, m);
+  // rodapé
+  c.fillStyle = 'rgba(255,255,255,.14)'; c.fillRect(76, H - 170, W - 152, 2);
+  u.texto(extra.rodape || `Matrícula ${p.id}`, 76, H - 98, `700 30px ${F}`, '#fff');
+  u.texto(CART.SIND, 76, H - 56, `500 24px ${F}`, 'rgba(217,200,234,.7)');
+  u.texto('Leia o QR para conferir a situação de hoje', W - 76, H - 98, `600 26px ${F}`, LILAS, 'right');
+  return { cv: u.cv, qr: qb, url, W, H };
 }
-async function carteirinhaCelularPDF(p, sit, drt, foto) {
+// Verso: letreiro de teatro. Fundo roxo, ARTISTA / TÉCNICO(A) / AMIGO(A) aceso em amarelo, repetido em contorno acima e abaixo.
+async function desenharVerso(drt, extra = {}) {
+  const { W, H, F, ROXO_ESC, AMARELO } = CART;
+  await fontesCarteirinha();
+  const u = telaCart(extra.quadrado), c = u.c;
+  c.fillStyle = ROXO_ESC; c.fillRect(0, 0, W, H);
+  const t = palavraVerso(drt);
+  c.font = `800 400px ${F}`; c.letterSpacing = '-4px'; const s = 400 * (W * 0.86) / c.measureText(t).width, passo = s * 0.86;
+  c.font = `800 ${s}px ${F}`; c.textAlign = 'center';
+  const meio = H / 2 + s * 0.34;
+  for (let k = -3; k <= 3; k++) {
+    const y = meio + k * passo, x = W / 2 + (k % 2 ? s * 0.5 : 0);
+    if (k === 0) { c.fillStyle = AMARELO; c.fillText(t, W / 2, y); }
+    else { c.strokeStyle = 'rgba(245,190,51,.45)'; c.lineWidth = 3; c.strokeText(t + '  ' + t, x, y); }
+  }
+  c.letterSpacing = '0px';
+  c.fillStyle = ROXO_ESC; c.fillRect(0, H - 140, W, 140);
+  u.texto('SATED/PR · ' + CART.SIND, W / 2, H - 80, `600 28px ${F}`, AMARELO, 'center');
+  return { cv: u.cv, W, H, palavra: t };
+}
+async function carteirinhaPNG(p, sit, drt, foto, extra = {}) {
+  const [f, v] = await Promise.all([desenharCarteirinha(p, sit, drt, foto, extra), desenharVerso(drt, extra)]);
+  return { f, v };
+}
+// PDF para o celular: cartão do tamanho real, página 1 = frente, página 2 = verso
+async function carteirinhaCelularPDF(p, sit, drt, foto, extra = {}) {
   if (!window.jspdf) await carregarScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js');
-  const d = await desenharCarteirinha(p, sit, drt, foto);
-  const LP = 85.6, AP = LP * d.H / d.W, k = LP / d.W;
+  const { f, v } = await carteirinhaPNG(p, sit, drt, foto, extra);
+  const LP = 85.6, AP = LP * f.H / f.W, k = LP / f.W;
   const doc = new window.jspdf.jsPDF({ unit: 'mm', format: [AP, LP], orientation: 'landscape' });
-  const br = document.createElement('canvas'); br.width = d.W; br.height = d.H; // no PDF, os cantos ficam sobre fundo branco
-  const cb = br.getContext('2d'); cb.fillStyle = '#fff'; cb.fillRect(0, 0, d.W, d.H); cb.drawImage(d.cv, 0, 0);
-  doc.addImage(br.toDataURL('image/jpeg', 0.93), 'JPEG', 0, 0, LP, AP);
-  doc.link(d.qr.x * k, d.qr.y * k, d.qr.l * k, d.qr.l * k, { url: d.url });
-  return { doc, nome: `carteirinha-sated-${(drt?.numero || p.id)}.pdf` };
+  const jpg = (cv) => { const br = document.createElement('canvas'); br.width = cv.width; br.height = cv.height; // cantos sobre fundo branco
+    const cb = br.getContext('2d'); cb.fillStyle = '#fff'; cb.fillRect(0, 0, br.width, br.height); cb.drawImage(cv, 0, 0); return br.toDataURL('image/jpeg', 0.93); };
+  doc.addImage(jpg(f.cv), 'JPEG', 0, 0, LP, AP);
+  doc.link(f.qr.x * k, f.qr.y * k, f.qr.l * k, f.qr.l * k, { url: f.url });
+  doc.addPage([AP, LP], 'landscape'); doc.addImage(jpg(v.cv), 'JPEG', 0, 0, LP, AP);
+  return { doc, nome: `carteirinha-sated-${(drt?.numero || p.id || 'temporaria')}.pdf` };
 }
-// carteirinha em tela cheia: deitada, ocupando a tela inteira do celular
-async function carteirinhaTelaCheia(p, sit, drt, foto) {
-  const d = await desenharCarteirinha(p, sit, drt, foto);
+// PDF para imprimir: frente e verso lado a lado, tamanho real, numa folha A4; recorta o contorno, dobra no meio e plastifica
+async function baixarPDF(p, sit, drt, foto, extra = {}) {
+  if (!window.jspdf) await carregarScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js');
+  const { f, v } = await carteirinhaPNG(p, sit, drt, foto, { ...extra, quadrado: true });
+  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+  const W = 85.6, H = 54, x = (210 - 2 * W) / 2, y = 40, k = W / f.W;
+  doc.addImage(f.cv.toDataURL('image/jpeg', 0.93), 'JPEG', x, y, W, H);
+  doc.addImage(v.cv.toDataURL('image/jpeg', 0.93), 'JPEG', x + W, y, W, H);
+  doc.link(x + f.qr.x * k, y + f.qr.y * k, f.qr.l * k, f.qr.l * k, { url: f.url });
+  // marcas de corte nos 4 cantos e na dobra
+  doc.setDrawColor(150); doc.setLineWidth(0.2);
+  const X2 = x + 2 * W, Y2 = y + H;
+  [[x, y], [X2, y], [x, Y2], [X2, Y2]].forEach(([a, b]) => { const sx = a === x ? -1 : 1, sy = b === y ? -1 : 1;
+    doc.line(a + sx * 2, b, a + sx * 8, b); doc.line(a, b + sy * 2, a, b + sy * 8); });
+  doc.setLineDashPattern([1.2, 1.2], 0);
+  doc.line(x + W, y - 8, x + W, y - 2); doc.line(x + W, Y2 + 2, x + W, Y2 + 8); // dobra
+  doc.setLineDashPattern([], 0);
+  doc.setTextColor(120); doc.setFont('helvetica', 'normal'); doc.setFontSize(7);
+  doc.text('dobre aqui', x + W, y - 10, { align: 'center' });
+  doc.setTextColor(90); doc.setFontSize(9);
+  doc.text(['Carteirinha do SATED/PR · frente e verso em tamanho real.',
+    'Imprima em 100% (sem "ajustar à página"). Recorte pelas marcas externas, dobre na linha do meio',
+    'com a impressão para fora, cole e, se quiser, plastifique.',
+    'A situação vale no momento em que o QR code for lido.', `Gerado em ${dataBR(hoje())}.`], 105, Y2 + 20, { align: 'center' });
+  doc.save(`carteirinha-sated-${(drt?.numero || p.id || 'temporaria')}-imprimir.pdf`);
+}
+// carteirinha em tela cheia: deitada, ocupando a tela do celular; toque vira, ✕ fecha
+async function carteirinhaTelaCheia(p, sit, drt, foto, extra = {}) {
+  const { f, v } = await carteirinhaPNG(p, sit, drt, foto, extra);
   const fundo = document.createElement('div'); fundo.className = 'telacheia';
-  fundo.innerHTML = `<img alt="Carteirinha SATED/PR" src="${d.cv.toDataURL('image/png')}"><span>Toque para fechar</span>`;
-  const ajustar = () => { const em_pe = innerHeight > innerWidth, im = fundo.querySelector('img');
-    const larg = em_pe ? Math.min(innerHeight * 0.96, innerWidth * 0.96 * d.W / d.H) : Math.min(innerWidth * 0.96, innerHeight * 0.92 * d.W / d.H);
-    im.style.width = larg + 'px'; im.style.transform = `translate(-50%, -50%)${em_pe ? ' rotate(90deg)' : ''}`; };
-  ajustar(); addEventListener('resize', ajustar);
-  fundo.onclick = () => { removeEventListener('resize', ajustar); fundo.remove(); };
+  fundo.innerHTML = `<div class="tc-cart cartvira" role="button" tabindex="0" aria-label="Carteirinha. Toque para virar."><div class="cv-in">
+      <img class="cv-f" alt="Frente da carteirinha" src="${f.cv.toDataURL('image/png')}"><img class="cv-v" alt="Verso da carteirinha: ${esc(v.palavra)}" src="${v.cv.toDataURL('image/png')}"></div></div>
+    <button type="button" class="tc-fechar" aria-label="Fechar">✕</button><span>Toque na carteirinha para virar</span>`;
+  const cart = fundo.querySelector('.tc-cart');
+  const ajustar = () => { const em_pe = innerHeight > innerWidth;
+    const larg = em_pe ? Math.min(innerHeight * 0.9, innerWidth * 0.96 * f.W / f.H) : Math.min(innerWidth * 0.96, innerHeight * 0.88 * f.W / f.H);
+    cart.style.width = larg + 'px'; cart.style.transform = `translate(-50%, -50%)${em_pe ? ' rotate(90deg)' : ''}`; };
+  const fechar = () => { removeEventListener('resize', ajustar); removeEventListener('keydown', tecla); fundo.remove(); };
+  const tecla = (e) => { if (e.key === 'Escape') fechar(); else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cart.classList.toggle('virada'); } };
+  ajustar(); addEventListener('resize', ajustar); addEventListener('keydown', tecla);
+  cart.onclick = () => cart.classList.toggle('virada');
+  fundo.querySelector('.tc-fechar').onclick = fechar;
+  fundo.onclick = (e) => { if (e.target === fundo) fechar(); };
   document.body.appendChild(fundo);
+  fundo.querySelector('.tc-fechar').focus();
 }
 
 // ---------- interesse na carteirinha física (pesquisa de demanda) ----------
