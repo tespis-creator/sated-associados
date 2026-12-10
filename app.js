@@ -677,12 +677,13 @@ async function ligarFoto(p, box, mudou) {
 function carregarImagem(src) { return new Promise((ok, falha) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => falha(new Error('Não foi possível ler a foto.')); im.src = src; }); }
 const nomeBonito = (t) => String(t || '').toLowerCase().replace(/(^|[\s/·,(-])([a-zà-ú])(?=[a-zà-ú]{2})/g, (m, a, b) => a + b.toUpperCase());
 async function desenharCarteirinha(p, sit, drt, foto) {
-  // carteirinha deitada, 16:9, em alta resolução: ocupa a tela inteira do celular virado
-  const W = 1920, H = 1080, F = '"Plus Jakarta Sans", system-ui, sans-serif';
+  // Carteirinha deitada, 4:3, em alta resolução. Tudo segue uma grade: margem M nas quatro bordas,
+  // cabeçalho, linha fina, e o corpo com a foto à esquerda e os dados à direita, alinhados pelo topo e pela base da foto.
+  const W = 1600, H = 1200, M = 96, F = '"Plus Jakarta Sans", system-ui, sans-serif';
   await Promise.all(['500 30px', '600 30px', '700 30px', '800 30px'].map((f) => document.fonts.load(`${f} "Plus Jakarta Sans"`))).catch(() => {});
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const c = cv.getContext('2d');
-  const ROXO9 = '#2a0f4a', ROXO8 = '#3b1566', ROXO7 = '#4f1d87', ROXO5 = '#7c3fc4', AMARELO = '#ffc81e', AMARELO4 = '#ffd447', LILAS = 'rgba(255,255,255,.72)';
+  const ROXO9 = '#2a0f4a', ROXO8 = '#3b1566', ROXO7 = '#4f1d87', ROXO5 = '#7c3fc4', AMARELO = '#ffc81e', AMARELO4 = '#ffd447', LILAS = 'rgba(255,255,255,.68)';
   const caixa = (x, y, w, h, r) => { c.beginPath(); c.roundRect(x, y, w, h, r); };
   const texto = (t, x, y, fonte, cor, alinhar = 'left', espaco = 0) => { c.font = fonte; c.fillStyle = cor; c.textAlign = alinhar; c.letterSpacing = espaco + 'px'; c.fillText(t, x, y); c.letterSpacing = '0px'; };
   const quebrar = (t, fonte, larg, max) => { c.font = fonte; const L = []; let atual = '';
@@ -690,76 +691,82 @@ async function desenharCarteirinha(p, sit, drt, foto) {
     if (atual) L.push(atual);
     if (L.length > max) { L.length = max; let u = L[max - 1]; while (u.length > 1 && c.measureText(u + '…').width > larg) u = u.slice(0, -1); L[max - 1] = u + '…'; }
     return L; };
-  const RODAPE = 96;
+  const RODAPE = 110, LINHA = 248;                     // faixa amarela e linha fina sob o cabeçalho
+  const FW = 500, FH = 620;                            // foto
+  const TOPO = LINHA + Math.round((H - RODAPE - LINHA - FH) / 2), BASE = TOPO + FH; // corpo centrado entre a linha e o rodapé
+  const X = M + FW + 76, DIR = W - M, LARG = DIR - X;  // coluna de dados
 
   // fundo
-  let g = c.createLinearGradient(0, 0, W, H); g.addColorStop(0, ROXO7); g.addColorStop(0.6, ROXO8); g.addColorStop(1, ROXO9);
+  let g = c.createLinearGradient(0, 0, W, H); g.addColorStop(0, ROXO7); g.addColorStop(0.62, ROXO8); g.addColorStop(1, ROXO9);
   c.fillStyle = g; c.fillRect(0, 0, W, H);
-  g = c.createRadialGradient(W, 0, 0, W, 0, 1100); g.addColorStop(0, 'rgba(124,63,196,.8)'); g.addColorStop(1, 'rgba(124,63,196,0)');
+  g = c.createRadialGradient(W, 0, 0, W, 0, 1000); g.addColorStop(0, 'rgba(124,63,196,.7)'); g.addColorStop(1, 'rgba(124,63,196,0)');
   c.fillStyle = g; c.fillRect(0, 0, W, H);
-  c.fillStyle = 'rgba(255,200,30,.09)'; c.beginPath(); c.arc(W - 120, H - 40, 420, 0, 7); c.fill();
-  c.fillStyle = 'rgba(255,255,255,.035)'; c.beginPath(); c.arc(760, -160, 460, 0, 7); c.fill();
+  c.fillStyle = 'rgba(255,255,255,.03)'; c.beginPath(); c.arc(W - 60, H - RODAPE + 40, 430, 0, 7); c.fill();
 
-  // foto grande à esquerda (ou as iniciais), com anel amarelo
-  const fx = 84, fy = 84, fw = 570, fh = H - RODAPE - 2 * 84, RF = 56;
-  c.strokeStyle = AMARELO; c.lineWidth = 9; caixa(fx - 17, fy - 17, fw + 34, fh + 34, RF + 15); c.stroke();
-  c.save(); caixa(fx, fy, fw, fh, RF); c.clip();
+  // cabeçalho: logo à esquerda, tipo de associação à direita, os dois centrados na mesma altura
+  const AL = 124, yc = M + AL / 2 - 8;
+  try { const lg = await carregarImagem('logo-branco.png?v=1'); c.drawImage(lg, M - 3, yc - AL / 2, AL * lg.width / lg.height, AL); }
+  catch { texto('SATED/PR', M, yc + 20, `800 56px ${F}`, '#fff'); }
+  const tipo = drt?.amigo ? 'AMIGO DO SATED' : 'ASSOCIADO(A)';
+  c.font = `700 24px ${F}`; c.letterSpacing = '4px'; const wt = c.measureText(tipo).width + 64; c.letterSpacing = '0px';
+  c.strokeStyle = AMARELO4; c.lineWidth = 2.5; caixa(DIR - wt, yc - 28, wt, 56, 28); c.stroke();
+  texto(tipo, DIR - wt + 32, yc + 9, `700 24px ${F}`, AMARELO4, 'left', 4);
+  c.fillStyle = 'rgba(255,255,255,.14)'; c.fillRect(M, LINHA, W - 2 * M, 2);
+
+  // foto (ou iniciais), com sombra suave e um fio amarelo ao redor
+  const RF = 40;
+  c.save(); c.shadowColor = 'rgba(0,0,0,.35)'; c.shadowBlur = 44; c.shadowOffsetY = 16; c.fillStyle = ROXO8; caixa(M, TOPO, FW, FH, RF); c.fill(); c.restore();
+  c.save(); caixa(M, TOPO, FW, FH, RF); c.clip();
   if (foto) {
-    const im = await carregarImagem(foto); const prop = fw / fh; // recorta o centro da foto na proporção do quadro
+    const im = await carregarImagem(foto); const prop = FW / FH;
     const sw = Math.min(im.width, im.height * prop), sh = sw / prop;
-    c.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, fx, fy, fw, fh);
+    c.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, M, TOPO, FW, FH);
   } else {
-    g = c.createLinearGradient(fx, fy, fx + fw, fy + fh); g.addColorStop(0, ROXO5); g.addColorStop(1, ROXO7); c.fillStyle = g; c.fillRect(fx, fy, fw, fh);
-    texto(iniciais(p.nome_artistico || p.nome), fx + fw / 2, fy + fh / 2 + 80, `800 230px ${F}`, 'rgba(255,255,255,.9)', 'center');
+    g = c.createLinearGradient(M, TOPO, M + FW, TOPO + FH); g.addColorStop(0, ROXO5); g.addColorStop(1, ROXO7); c.fillStyle = g; c.fillRect(M, TOPO, FW, FH);
+    texto(iniciais(p.nome_artistico || p.nome), M + FW / 2, TOPO + FH / 2 + 70, `800 200px ${F}`, 'rgba(255,255,255,.9)', 'center');
   }
   c.restore();
+  c.strokeStyle = AMARELO; c.lineWidth = 5; caixa(M - 12, TOPO - 12, FW + 24, FH + 24, RF + 11); c.stroke();
 
-  // coluna da direita
-  const X = 744, LARG = W - X - 90;
-  try { const lg = await carregarImagem('logo-branco.png?v=1'); const ah = 150; c.drawImage(lg, X - 4, 62, ah * lg.width / lg.height, ah); }
-  catch { texto('SATED/PR', X, 142, `800 56px ${F}`, '#fff'); }
-  const tipo = drt?.amigo ? 'AMIGO DO SATED' : 'ASSOCIADO(A)';
-  c.font = `800 26px ${F}`; c.letterSpacing = '3px'; const wt = c.measureText(tipo).width + 60; c.letterSpacing = '0px';
-  c.fillStyle = AMARELO; caixa(W - 90 - wt, 84, wt, 58, 29); c.fill();
-  texto(tipo, W - 90 - wt + 30, 123, `800 26px ${F}`, ROXO9, 'left', 3);
-
+  // nome: o alto das letras alinha com o alto da foto
   const nome = p.nome_artistico || p.nome || '';
-  let tam = 104; c.font = `800 ${tam}px ${F}`; while (tam > 68 && c.measureText(nome).width > LARG) { tam -= 4; c.font = `800 ${tam}px ${F}`; }
+  let tam = 92; c.font = `800 ${tam}px ${F}`; while (tam > 60 && c.measureText(nome).width > LARG) { tam -= 4; c.font = `800 ${tam}px ${F}`; }
   const LN = quebrar(nome, `800 ${tam}px ${F}`, LARG, 2);
-  let y = 318 + (LN.length === 1 ? 26 : 0);
-  LN.forEach((l) => { texto(l, X, y, `800 ${tam}px ${F}`, '#fff'); y += tam + 6; });
-  if (p.nome_artistico) { const dy = LN.length > 1 ? 12 : 0; texto(quebrar(p.nome_social || p.nome, `500 38px ${F}`, LARG, 1)[0] || '', X + 3, y - 34 + dy, `500 38px ${F}`, LILAS); y += 22 + dy; }
+  let y = TOPO + Math.round(tam * 0.72);
+  LN.forEach((l, k) => { texto(l, X - 4, y + k * (tam + 8), `800 ${tam}px ${F}`, '#fff'); });
+  y += (LN.length - 1) * (tam + 8);
+  if (p.nome_artistico) { y += 54; texto(quebrar(p.nome_social || p.nome, `500 34px ${F}`, LARG, 1)[0] || '', X, y, `500 34px ${F}`, LILAS); }
 
-  // DRT e validade
-  const yi = Math.max(y + 30, 548);
-  const rot = (t, x, yy) => texto(t, x, yy, `700 25px ${F}`, LILAS, 'left', 3);
-  rot(drt?.amigo ? 'CATEGORIA' : 'DRT', X + 3, yi);
-  if (drt?.amigo) texto('Amigo do SATED', X, yi + 72, `800 58px ${F}`, '#fff');
-  else { texto(String(drt?.numero || '—'), X, yi + 82, `800 78px ${F}`, AMARELO4); const wn = c.measureText(String(drt?.numero || '—')).width; if (drt?.tipo) texto(drt.tipo, X + wn + 22, yi + 80, `600 36px ${F}`, '#fff'); }
-  const X2 = X + 560;
-  rot(sit?.temporaria ? 'SITUAÇÃO' : 'VÁLIDO ATÉ', X2 + 3, yi);
-  if (sit?.temporaria) { texto('Temporária', X2, yi + 70, `800 58px ${F}`, AMARELO4); texto('aguardando confirmação', X2 + 3, yi + 110, `500 28px ${F}`, LILAS); }
-  else texto(mesAno(sit?.valido_ate), X2, yi + 82, `800 78px ${F}`, AMARELO4);
-
-  // QR code pequeno, no canto
-  const LQ = 216, bq = LQ + 40, bx = W - 90 - bq, by = H - RODAPE - 52 - bq;
-  c.save(); c.shadowColor = 'rgba(0,0,0,.3)'; c.shadowBlur = 36; c.shadowOffsetY = 12; c.fillStyle = '#fff'; caixa(bx, by, bq, bq, 30); c.fill(); c.restore();
+  // base da coluna: funções à esquerda e QR code à direita, os dois apoiados na base da foto
+  const LQ = 190, bq = LQ + 40, bx = DIR - bq, by = BASE - bq;
+  c.save(); c.shadowColor = 'rgba(0,0,0,.28)'; c.shadowBlur = 30; c.shadowOffsetY = 10; c.fillStyle = '#fff'; caixa(bx, by, bq, bq, 26); c.fill(); c.restore();
   const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
   const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
   const n = qr.getModuleCount(), m = Math.floor(LQ / n), lq = m * n, ox = bx + (bq - lq) / 2, oy = by + (bq - lq) / 2;
   c.fillStyle = '#111'; for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) c.fillRect(ox + k * m, oy + r * m, m, m);
-
-  // funções, ao lado do QR
+  const rot = (t, x, yy) => texto(t, x, yy, `700 22px ${F}`, LILAS, 'left', 3.5);
+  let topoBase = by;
   if (!drt?.amigo && drt?.funcoes) {
-    const lf = bx - 50 - X, L = quebrar(nomeBonito(drt.funcoes), `600 36px ${F}`, lf, 3), yf = Math.max(yi + 150, H - RODAPE - 64 - (L.length - 1) * 46 - 46);
-    rot(L.length > 1 || /[/,·]/.test(L[0]) ? 'FUNÇÕES' : 'FUNÇÃO', X + 3, yf);
-    L.forEach((l, k) => texto(l, X, yf + 52 + k * 46, `600 36px ${F}`, '#fff'));
+    const L = quebrar(nomeBonito(drt.funcoes), `600 32px ${F}`, bx - 56 - X, 3), yu = BASE - 8, yr = yu - (L.length - 1) * 42 - 50;
+    rot(L.length > 1 || /[/,·]/.test(L[0]) ? 'FUNÇÕES' : 'FUNÇÃO', X, yr);
+    L.forEach((l, k) => texto(l, X, yu - (L.length - 1 - k) * 42, `600 32px ${F}`, '#fff'));
+    topoBase = Math.min(by, yr - 22);
   }
+
+  // DRT e validade: no meio do espaço entre o nome e a base
+  const AI = 100, yi = Math.round(Math.max(y + 64, (y + 20 + topoBase) / 2 - AI / 2 + 10));
+  rot(drt?.amigo ? 'CATEGORIA' : 'DRT', X, yi);
+  if (drt?.amigo) texto('Amigo do SATED', X - 2, yi + 70, `800 54px ${F}`, '#fff');
+  else { texto(String(drt?.numero || '—'), X - 3, yi + 78, `800 70px ${F}`, AMARELO4); const wn = c.measureText(String(drt?.numero || '—')).width; if (drt?.tipo) texto(drt.tipo, X + wn + 16, yi + 76, `600 32px ${F}`, '#fff'); }
+  const X2 = X + Math.round(LARG / 2) + 10;
+  rot(sit?.temporaria ? 'SITUAÇÃO' : 'VÁLIDO ATÉ', X2, yi);
+  if (sit?.temporaria) { texto('Temporária', X2 - 2, yi + 66, `800 52px ${F}`, AMARELO4); texto('aguardando confirmação', X2, yi + 104, `500 26px ${F}`, LILAS); }
+  else texto(mesAno(sit?.valido_ate), X2 - 3, yi + 78, `800 70px ${F}`, AMARELO4);
 
   // rodapé amarelo
   c.fillStyle = AMARELO; c.fillRect(0, H - RODAPE, W, RODAPE);
-  texto(`Matrícula ${p.id}`, 84, H - 38, `800 36px ${F}`, ROXO9);
-  texto('Confira a validade pelo QR code', W - 90, H - 40, `600 30px ${F}`, ROXO8, 'right');
+  texto(`Matrícula ${p.id}`, M, H - RODAPE / 2 + 12, `800 34px ${F}`, ROXO9);
+  texto('Confira a validade pelo QR code', DIR, H - RODAPE / 2 + 10, `600 28px ${F}`, ROXO8, 'right');
   return { cv, qr: { x: bx, y: by, l: bq }, url, W, H };
 }
 async function carteirinhaCelularPDF(p, sit, drt, foto) {
