@@ -14,6 +14,7 @@ const moeda = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { st
 const selo = (s) => `<span class="selo s-${esc(String(s || '').replace(/ /g, '-'))}">${esc(s || '—')}</span>`;
 const ROTULO_SIT = { 'Em dia': 'Associado(a)', Inadimplente: 'Associação vencida', Inativo: 'Associação vencida' };
 const seloSit = (s, amigo) => `<span class="selo s-${esc(String(s || '').replace(/ /g, '-'))}">${esc(s === 'Em dia' && amigo ? 'Amigo do SATED' : ROTULO_SIT[s] || s || '—')}</span>`;
+const iniciais = (n) => String(n || '').trim().split(/\s+/).filter((x) => x.length > 2 || /^[A-ZÀ-Ú]/.test(x)).map((x) => x[0].toUpperCase()).filter((_, i, a) => i === 0 || i === a.length - 1).join('');
 const mesAno = (d) => (d ? String(d).slice(0, 7).split('-').reverse().join('/') : '—');
 const diasAte = (d) => Math.round((new Date(String(d).slice(0, 10) + 'T12:00:00') - new Date(hoje() + 'T12:00:00')) / 864e5);
 const msg = (tipo, t) => `<div class="msg ${tipo}">${esc(t)}</div>`;
@@ -306,6 +307,7 @@ async function telaMinha() {
   const ativo = emDia || temp;
   const sitCart = temp ? { ...sit, situacao: 'Temporária', temporaria: true } : sit;
   const inf = infs?.[0];
+  let foto = null; // endereço (data URL) da foto, ou null para mostrar as iniciais
   const temDrt = !amigo && (drt || []).some((d) => d.numero);
   const voto = C.assembleia && hoje() <= C.assembleia && emDia && temDrt ? C.assembleia : null;
   const falta = emDia && !sit?.isento && sit?.valido_ate ? diasAte(sit.valido_ate) : null;
@@ -325,8 +327,9 @@ async function telaMinha() {
   ${falta != null && falta <= 30 ? msg('info', `Sua associação vale até ${dataBR(sit.valido_ate)}. Renove até essa data para continuar com a carteirinha${C.assembleia && hoje() <= C.assembleia ? ' e o direito a voto' : ''}.`) + '<p style="text-align:center;margin-top:-4px"><button class="btn ok" id="irpagar" style="margin-top:0">Renovar agora</button></p>' : ''}
   ${ativo && !amigo && drt?.length > 1 ? `<div style="text-align:center;margin-bottom:12px"><label for="seldrt">Qual DRT mostrar?</label>
      <select id="seldrt" style="max-width:420px">${drt.map((d, i) => `<option value="${i}">${esc(d.numero || 'sem número')} · ${esc(d.tipo || '')} · ${esc((d.funcoes || '').slice(0, 50))}</option>`).join('')}</select></div>` : ''}
-  <div id="cart">${ativo ? carteirinhaHTML(p, sitCart, drtCart(0), { voto }) : bloq ? msg('erro', 'Carteirinha suspensa até a conferência com a tesouraria.') : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia. Pague abaixo e receba na hora uma carteirinha temporária.')}</div>
+  <div id="cart">${ativo ? carteirinhaHTML(p, sitCart, drtCart(0), { voto, foto }) : bloq ? msg('erro', 'Carteirinha suspensa até a conferência com a tesouraria.') : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia. Pague abaixo e receba na hora uma carteirinha temporária.')}</div>
   ${temp ? `<p class="suave" style="text-align:center">${esc(AVISO_TEMP)}</p>` : ''}
+  ${ativo ? '<div id="fotoctl" class="fotoctl"></div>' : ''}
   ${voto ? '<p class="suave" style="text-align:center">A situação de quem vota é conferida antes do início da assembleia.</p>' : ''}
   ${ativo ? `<p class="suave" style="text-align:center">Quem ler o QR code vê só seu nome, o DRT mostrado, as funções e a situação do dia.</p>
      <div style="text-align:center;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn ok" id="pdfcel">Baixar carteirinha</button><button class="btn sec" id="compart" hidden>Compartilhar</button>${C.carteirinhaFisica ? '<button class="btn sec" id="pedir">Pedir carteirinha física</button>' : ''}</div>` : ''}
@@ -356,7 +359,9 @@ async function telaMinha() {
   </div><p class="suave">Para corrigir algum dado, fale com a secretaria.</p></div>`);
 
   const sel = document.getElementById('seldrt');
-  if (sel) sel.onchange = () => { document.getElementById('cart').innerHTML = carteirinhaHTML(p, sitCart, drt[+sel.value], { voto }); };
+  const redesenharCart = () => { if (ativo) document.getElementById('cart').innerHTML = carteirinhaHTML(p, sitCart, drtCart(sel ? +sel.value : 0), { voto, foto }); };
+  if (sel) sel.onchange = redesenharCart;
+  if (ativo) ligarFoto(p, document.getElementById('fotoctl'), (f) => { foto = f; redesenharCart(); });
   const ir = document.getElementById('irpagar');
   if (ir) ir.onclick = () => document.getElementById('pagar').scrollIntoView({ behavior: 'smooth' });
   const bpdf = document.getElementById('pdf');
@@ -365,7 +370,7 @@ async function telaMinha() {
     try { await baixarPDF(p, sitCart, drtCart(sel ? +sel.value : 0)); } catch (e) { document.getElementById('rped').innerHTML = erro(e); }
   };
   const bcel = document.getElementById('pdfcel'), bcomp = document.getElementById('compart');
-  const gerarCel = () => carteirinhaCelularPDF(p, sitCart, drtCart(sel ? +sel.value : 0));
+  const gerarCel = () => carteirinhaCelularPDF(p, sitCart, drtCart(sel ? +sel.value : 0), foto);
   if (bcel) bcel.onclick = async () => {
     bcel.disabled = true;
     try { const { doc, nome } = await gerarCel(); doc.save(nome); } catch (e) { document.getElementById('rped').innerHTML = erro(e); }
@@ -521,8 +526,9 @@ function carteirinhaHTML(p, sit, drt, extra = {}) {
   return `<div class="carteirinha">
     <div class="topo">SATED/PR<small>${drt?.amigo ? 'Amigo do SATED' : 'Associado(a)'}</small></div>
     <div class="corpo"><div class="dados">
-      <div class="nome">${esc(p.nome_artistico || p.nome)}</div>
-      ${p.nome_artistico ? `<div class="suave">${esc(p.nome_social || p.nome)}</div>` : ''}
+      <div class="ident">${extra.foto === undefined ? '' : extra.foto ? `<img class="foto" src="${extra.foto}" alt="Foto">` : `<span class="foto ini">${esc(iniciais(p.nome_artistico || p.nome))}</span>`}
+      <div><div class="nome">${esc(p.nome_artistico || p.nome)}</div>
+      ${p.nome_artistico ? `<div class="suave">${esc(p.nome_social || p.nome)}</div>` : ''}</div></div>
       ${drt?.amigo ? '<div style="margin-top:8px"></div>' : `<div style="margin-top:8px">DRT <b>${esc(drt?.numero || '—')}</b>${drt?.tipo ? ` <span class="suave">· ${esc(drt.tipo)}</span>` : ''}</div>`}
       ${drt?.funcoes ? `<div class="suave" style="font-size:13px">${esc(drt.funcoes)}</div>` : ''}
       <div class="validade">${sit.temporaria ? `${selo('Temporária')} <small class="aguarda">aguardando confirmação</small>` : `<span class="suave">Válido até</span> <b>${mesAno(sit.valido_ate)}</b>`}</div>
@@ -586,8 +592,54 @@ async function baixarPDF(p, sit, drt) {
   doc.save(`carteirinha-sated-${(drt?.numero || p.id)}.pdf`);
 }
 
+// ---------- foto da carteirinha: selfie ou arquivo, recorte quadrado no centro, guardada na pasta da própria pessoa ----------
+const caminhoFoto = (p) => `${p.id}/foto.jpg`;
+const blobParaDataURL = (b) => new Promise((ok, falha) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = falha; r.readAsDataURL(b); });
+async function recortarFoto(arq, lado = 600) {
+  const bmp = await createImageBitmap(arq, { imageOrientation: 'from-image' });
+  const q = Math.min(bmp.width, bmp.height), sx = (bmp.width - q) / 2, sy = Math.max(0, (bmp.height - q) / 2 - (bmp.height > bmp.width ? q * 0.08 : 0)); // em foto em pé, sobe um pouco para pegar o rosto
+  const cv = document.createElement('canvas'); cv.width = cv.height = lado;
+  cv.getContext('2d').drawImage(bmp, sx, sy, q, q, 0, 0, lado, lado);
+  return new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.85));
+}
+async function ligarFoto(p, box, mudou) {
+  if (!box) return;
+  const celular = window.matchMedia('(pointer: coarse)').matches;
+  let tem = false;
+  const desenhar = (aviso = '') => {
+    box.innerHTML = `<div class="drtacoes" style="justify-content:center">
+      ${celular ? `<button type="button" class="btn sec" data-a="selfie">${tem ? 'Tirar outra selfie' : 'Tirar selfie'}</button>` : ''}
+      <button type="button" class="btn sec" data-a="arq">${tem ? 'Trocar foto' : celular ? 'Escolher da galeria' : 'Adicionar foto'}</button>
+      ${tem ? '<button type="button" class="btn sec no" data-a="tirar">Remover foto</button>' : ''}</div>${aviso}`;
+    box.querySelectorAll('button[data-a]').forEach((b) => (b.onclick = async () => {
+      if (b.dataset.a === 'tirar') {
+        const { error } = await sb.storage.from('fotos').remove([caminhoFoto(p)]);
+        if (error) return desenhar(erro(error));
+        tem = false; mudou(null); return desenhar();
+      }
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+      if (b.dataset.a === 'selfie') inp.capture = 'user';
+      inp.style.display = 'none'; document.body.appendChild(inp);
+      inp.onchange = async () => {
+        const f = inp.files[0]; inp.remove(); if (!f) return;
+        box.innerHTML = '<div class="anexo-st" style="justify-content:center"><span class="gira"></span> Enviando a foto…</div>';
+        try {
+          const blob = await recortarFoto(f);
+          const up = await sb.storage.from('fotos').upload(caminhoFoto(p), blob, { contentType: 'image/jpeg', upsert: true, cacheControl: '0' });
+          if (up.error) throw up.error;
+          tem = true; mudou(await blobParaDataURL(blob)); desenhar();
+        } catch (e) { console.error(e); desenhar(msg('erro', `Não foi possível usar esta foto (${e?.message || e}). Tente outra foto ou tire uma selfie.`)); }
+      };
+      inp.click();
+    }));
+  };
+  desenhar();
+  const { data } = await sb.storage.from('fotos').download(caminhoFoto(p)).catch(() => ({}));
+  if (data && data.size) { tem = true; mudou(await blobParaDataURL(data)); desenhar(); }
+}
+
 // ---------- carteirinha para o celular: PDF de uma página no formato da tela, com QR grande e link ----------
-async function carteirinhaCelularPDF(p, sit, drt) {
+async function carteirinhaCelularPDF(p, sit, drt, foto) {
   if (!window.jspdf) await carregarScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js');
   const W = 90, H = 160, M = 8;
   const doc = new window.jspdf.jsPDF({ unit: 'mm', format: [W, H] });
@@ -599,7 +651,9 @@ async function carteirinhaCelularPDF(p, sit, drt) {
   doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text('SATED/PR', M, 15);
   doc.setTextColor(...AMARELO_CLARO); doc.setFontSize(7.5); doc.text(drt?.amigo ? 'AMIGO DO SATED' : 'ASSOCIADO(A)', W - M, 15, { align: 'right' });
   // dados
-  const larg = W - 2 * M; let y = 29;
+  const LF = 24; let y = 29;
+  if (foto) { doc.setFillColor(255); doc.roundedRect(W - M - LF - 0.8, 20.2, LF + 1.6, LF + 1.6, 2, 2, 'F'); doc.addImage(foto, 'JPEG', W - M - LF, 21, LF, LF); }
+  const larg = W - 2 * M - (foto ? LF + 4 : 0);
   doc.setTextColor(255); doc.setFontSize(17);
   const nome = doc.splitTextToSize(p.nome_artistico || p.nome || '', larg).slice(0, 2); doc.text(nome, M, y); y += nome.length * 7;
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...LILAS);
