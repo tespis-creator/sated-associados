@@ -677,103 +677,106 @@ async function ligarFoto(p, box, mudou) {
 function carregarImagem(src) { return new Promise((ok, falha) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => falha(new Error('Não foi possível ler a foto.')); im.src = src; }); }
 const nomeBonito = (t) => String(t || '').toLowerCase().replace(/(^|[\s/·,(-])([a-zà-ú])(?=[a-zà-ú]{2})/g, (m, a, b) => a + b.toUpperCase());
 async function desenharCarteirinha(p, sit, drt, foto) {
-  // Carteirinha deitada, 4:3, em alta resolução. Tudo segue uma grade: margem M nas quatro bordas,
-  // cabeçalho, linha fina, e o corpo com a foto à esquerda e os dados à direita, alinhados pelo topo e pela base da foto.
-  const W = 1600, H = 1200, M = 96, F = '"Plus Jakarta Sans", system-ui, sans-serif';
+  // Carteirinha no formato de cartão (85,6 × 54 mm), deitada, no arranjo clássico de documento:
+  // logo no alto à esquerda, título à direita, foto à esquerda com o QR code embaixo,
+  // dados em linhas ao lado da foto e a validade em destaque no canto de baixo.
+  const W = 1600, H = 1010, M = 84, F = '"Plus Jakarta Sans", system-ui, sans-serif';
   await Promise.all(['500 30px', '600 30px', '700 30px', '800 30px'].map((f) => document.fonts.load(`${f} "Plus Jakarta Sans"`))).catch(() => {});
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const c = cv.getContext('2d');
-  const ROXO9 = '#2a0f4a', ROXO8 = '#3b1566', ROXO7 = '#4f1d87', ROXO5 = '#7c3fc4', AMARELO = '#ffc81e', AMARELO4 = '#ffd447', LILAS = 'rgba(255,255,255,.68)';
+  const ROXO9 = '#2a0f4a', ROXO8 = '#3b1566', ROXO7 = '#4f1d87', ROXO5 = '#7c3fc4', AMARELO = '#ffc81e', AMARELO4 = '#ffd447', LILAS = 'rgba(255,255,255,.7)';
   const caixa = (x, y, w, h, r) => { c.beginPath(); c.roundRect(x, y, w, h, r); };
   const texto = (t, x, y, fonte, cor, alinhar = 'left', espaco = 0) => { c.font = fonte; c.fillStyle = cor; c.textAlign = alinhar; c.letterSpacing = espaco + 'px'; c.fillText(t, x, y); c.letterSpacing = '0px'; };
-  const quebrar = (t, fonte, larg, max) => { c.font = fonte; const L = []; let atual = '';
-    for (const pal of String(t || '').split(/\s+/)) { const tent = atual ? atual + ' ' + pal : pal; if (c.measureText(tent).width <= larg || !atual) atual = tent; else { L.push(atual); atual = pal; } }
+  const quebrar = (t, fonte, larg, max, primeira = larg) => { c.font = fonte; const L = []; let atual = '';
+    for (const pal of String(t || '').split(/\s+/)) { const tent = atual ? atual + ' ' + pal : pal; if (c.measureText(tent).width <= (L.length ? larg : primeira) || !atual) atual = tent; else { L.push(atual); atual = pal; } }
     if (atual) L.push(atual);
     if (L.length > max) { L.length = max; let u = L[max - 1]; while (u.length > 1 && c.measureText(u + '…').width > larg) u = u.slice(0, -1); L[max - 1] = u + '…'; }
     return L; };
-  const RODAPE = 110, LINHA = 248;                     // faixa amarela e linha fina sob o cabeçalho
-  const FW = 500, FH = 620;                            // foto
-  const TOPO = LINHA + Math.round((H - RODAPE - LINHA - FH) / 2), BASE = TOPO + FH; // corpo centrado entre a linha e o rodapé
-  const X = M + FW + 76, DIR = W - M, LARG = DIR - X;  // coluna de dados
+  const DIR = W - M, BASE = H - M;
 
-  // fundo
-  let g = c.createLinearGradient(0, 0, W, H); g.addColorStop(0, ROXO7); g.addColorStop(0.62, ROXO8); g.addColorStop(1, ROXO9);
+  // cantos arredondados, como um cartão de verdade (fora deles a imagem fica transparente)
+  caixa(0, 0, W, H, 64); c.clip();
+  // fundo roxo com ondas bem suaves
+  let g = c.createLinearGradient(0, 0, W, H); g.addColorStop(0, ROXO7); g.addColorStop(0.65, ROXO8); g.addColorStop(1, ROXO9);
   c.fillStyle = g; c.fillRect(0, 0, W, H);
-  g = c.createRadialGradient(W, 0, 0, W, 0, 1000); g.addColorStop(0, 'rgba(124,63,196,.7)'); g.addColorStop(1, 'rgba(124,63,196,0)');
+  g = c.createRadialGradient(W, 0, 0, W, 0, 950); g.addColorStop(0, 'rgba(124,63,196,.65)'); g.addColorStop(1, 'rgba(124,63,196,0)');
   c.fillStyle = g; c.fillRect(0, 0, W, H);
-  c.fillStyle = 'rgba(255,255,255,.03)'; c.beginPath(); c.arc(W - 60, H - RODAPE + 40, 430, 0, 7); c.fill();
+  c.strokeStyle = 'rgba(255,255,255,.045)'; c.lineWidth = 2;
+  for (let k = 0; k < 26; k++) { c.beginPath(); for (let x = -20; x <= W + 20; x += 20) { const yy = k * 42 - 30 + Math.sin(x / 150 + k * 0.55) * 16; x === -20 ? c.moveTo(x, yy) : c.lineTo(x, yy); } c.stroke(); }
+  c.fillStyle = AMARELO; c.fillRect(0, H - 14, W, 14);
 
-  // cabeçalho: logo à esquerda, tipo de associação à direita, os dois centrados na mesma altura
-  const AL = 124, yc = M + AL / 2 - 8;
-  try { const lg = await carregarImagem('logo-branco.png?v=1'); c.drawImage(lg, M - 3, yc - AL / 2, AL * lg.width / lg.height, AL); }
-  catch { texto('SATED/PR', M, yc + 20, `800 56px ${F}`, '#fff'); }
-  const tipo = drt?.amigo ? 'AMIGO DO SATED' : 'ASSOCIADO(A)';
-  c.font = `700 24px ${F}`; c.letterSpacing = '4px'; const wt = c.measureText(tipo).width + 64; c.letterSpacing = '0px';
-  c.strokeStyle = AMARELO4; c.lineWidth = 2.5; caixa(DIR - wt, yc - 28, wt, 56, 28); c.stroke();
-  texto(tipo, DIR - wt + 32, yc + 9, `700 24px ${F}`, AMARELO4, 'left', 4);
-  c.fillStyle = 'rgba(255,255,255,.14)'; c.fillRect(M, LINHA, W - 2 * M, 2);
+  // cabeçalho: logo à esquerda, título à direita
+  const AL = 150;
+  try { const lg = await carregarImagem('logo-branco.png?v=1'); c.drawImage(lg, M - 4, M - 22, AL * lg.width / lg.height, AL); }
+  catch { texto('SATED/PR', M, M + 70, `800 64px ${F}`, '#fff'); }
+  texto(drt?.amigo ? 'CARTEIRA DE AMIGO' : 'CARTEIRA DE', DIR, M + 34, `700 30px ${F}`, AMARELO4, 'right', 5);
+  texto(drt?.amigo ? 'DO SATED' : 'ASSOCIADO(A)', DIR + 3, M + 104, `800 70px ${F}`, '#fff', 'right');
 
-  // foto (ou iniciais), com sombra suave e um fio amarelo ao redor
-  const RF = 40;
-  c.save(); c.shadowColor = 'rgba(0,0,0,.35)'; c.shadowBlur = 44; c.shadowOffsetY = 16; c.fillStyle = ROXO8; caixa(M, TOPO, FW, FH, RF); c.fill(); c.restore();
-  c.save(); caixa(M, TOPO, FW, FH, RF); c.clip();
+  // foto à esquerda
+  const FW = 350, FH = 438, FY = 262, RF = 18;
+  c.save(); c.shadowColor = 'rgba(0,0,0,.3)'; c.shadowBlur = 30; c.shadowOffsetY = 10; c.fillStyle = '#fff'; caixa(M - 5, FY - 5, FW + 10, FH + 10, RF + 4); c.fill(); c.restore();
+  c.save(); caixa(M, FY, FW, FH, RF); c.clip();
   if (foto) {
     const im = await carregarImagem(foto); const prop = FW / FH;
     const sw = Math.min(im.width, im.height * prop), sh = sw / prop;
-    c.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, M, TOPO, FW, FH);
+    c.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, M, FY, FW, FH);
   } else {
-    g = c.createLinearGradient(M, TOPO, M + FW, TOPO + FH); g.addColorStop(0, ROXO5); g.addColorStop(1, ROXO7); c.fillStyle = g; c.fillRect(M, TOPO, FW, FH);
-    texto(iniciais(nomeCarteirinha(p)), M + FW / 2, TOPO + FH / 2 + 70, `800 200px ${F}`, 'rgba(255,255,255,.9)', 'center');
+    g = c.createLinearGradient(M, FY, M + FW, FY + FH); g.addColorStop(0, ROXO5); g.addColorStop(1, ROXO7); c.fillStyle = g; c.fillRect(M, FY, FW, FH);
+    texto(iniciais(nomeCarteirinha(p)), M + FW / 2, FY + FH / 2 + 52, `800 150px ${F}`, 'rgba(255,255,255,.9)', 'center');
   }
   c.restore();
-  c.strokeStyle = AMARELO; c.lineWidth = 5; caixa(M - 12, TOPO - 12, FW + 24, FH + 24, RF + 11); c.stroke();
 
-  // nome: o alto das letras alinha com o alto da foto
-  const nome = nomeCarteirinha(p);
-  let tam = 92; c.font = `800 ${tam}px ${F}`; while (tam > 60 && c.measureText(nome).width > LARG) { tam -= 4; c.font = `800 ${tam}px ${F}`; }
-  const LN = quebrar(nome, `800 ${tam}px ${F}`, LARG, 2);
-  let y = TOPO + Math.round(tam * 0.72);
-  LN.forEach((l, k) => { texto(l, X - 4, y + k * (tam + 8), `800 ${tam}px ${F}`, '#fff'); });
-  y += (LN.length - 1) * (tam + 8);
-
-  // base da coluna: funções à esquerda e QR code à direita, os dois apoiados na base da foto
-  const LQ = 190, bq = LQ + 40, bx = DIR - bq, by = BASE - bq;
-  c.save(); c.shadowColor = 'rgba(0,0,0,.28)'; c.shadowBlur = 30; c.shadowOffsetY = 10; c.fillStyle = '#fff'; caixa(bx, by, bq, bq, 26); c.fill(); c.restore();
+  // QR code embaixo da foto, alinhado à esquerda com ela
+  const LQ = 168, bq = LQ + 28, bx = M - 5, by = BASE - bq;
+  c.fillStyle = '#fff'; caixa(bx, by, bq, bq, 16); c.fill();
   const url = `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
   const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
   const n = qr.getModuleCount(), m = Math.floor(LQ / n), lq = m * n, ox = bx + (bq - lq) / 2, oy = by + (bq - lq) / 2;
   c.fillStyle = '#111'; for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) c.fillRect(ox + k * m, oy + r * m, m, m);
-  const rot = (t, x, yy) => texto(t, x, yy, `700 22px ${F}`, LILAS, 'left', 3.5);
-  let topoBase = by;
-  if (!drt?.amigo && drt?.funcoes) {
-    const L = quebrar(nomeBonito(drt.funcoes), `600 32px ${F}`, bx - 56 - X, 3), yu = BASE - 8, yr = yu - (L.length - 1) * 42 - 50;
-    rot(L.length > 1 || /[/,·]/.test(L[0]) ? 'FUNÇÕES' : 'FUNÇÃO', X, yr);
-    L.forEach((l, k) => texto(l, X, yu - (L.length - 1 - k) * 42, `600 32px ${F}`, '#fff'));
-    topoBase = Math.min(by, yr - 22);
+  texto('Confira a validade', bx + bq + 22, by + bq / 2 - 6, `600 25px ${F}`, LILAS);
+  texto('pelo QR code', bx + bq + 22, by + bq / 2 + 28, `600 25px ${F}`, LILAS);
+
+  // dados em linhas, ao lado da foto
+  const X = M + FW + 62, LARG = DIR - X;
+  const nome = nomeCarteirinha(p);
+  let tam = 66; c.font = `800 ${tam}px ${F}`; while (tam > 50 && c.measureText(nome).width > LARG) { tam -= 4; c.font = `800 ${tam}px ${F}`; }
+  const LN = quebrar(nome, `800 ${tam}px ${F}`, LARG, 2);
+  let y = FY + Math.round(tam * 0.74);
+  LN.forEach((l, k) => texto(l, X - 3, y + k * (tam + 6), `800 ${tam}px ${F}`, '#fff'));
+  y += (LN.length - 1) * (tam + 6) + 30;
+  const TL = 37, PASSO = 54, FR = `700 ${TL}px ${F}`, FV = `500 ${TL}px ${F}`;
+  const linha = (rotulo, valor, max = 1, corValor = '#fff', fonteValor = FV) => {
+    y += PASSO; texto(rotulo, X, y, FR, '#fff'); const wr = c.measureText(rotulo).width + 12;
+    const L = quebrar(valor, fonteValor, LARG, max, LARG - wr);
+    L.forEach((l, k) => { if (k) y += PASSO - 6; texto(l, k ? X : X + wr, y, fonteValor, corValor); });
+  };
+  if (drt?.amigo) linha('Categoria:', 'Amigo do SATED');
+  else {
+    linha('DRT:', `${drt?.numero || '—'}`, 1, AMARELO4, `800 ${TL}px ${F}`);
+    if (drt?.tipo) { const wd = c.measureText('DRT:').width + 12; c.font = `800 ${TL}px ${F}`; const wn = c.measureText(String(drt?.numero || '—')).width; texto(`·  ${drt.tipo}`, X + wd + wn + 14, y, FV, '#fff'); }
+    if (drt?.funcoes) linha(/[/,·]/.test(drt.funcoes) ? 'Funções:' : 'Função:', nomeBonito(drt.funcoes), 3);
   }
+  linha('Matrícula:', p.id);
 
-  // DRT e validade: no meio do espaço entre o nome e a base
-  const AI = 100, yi = Math.round(Math.max(y + 64, (y + 20 + topoBase) / 2 - AI / 2 + 10));
-  rot(drt?.amigo ? 'CATEGORIA' : 'DRT', X, yi);
-  if (drt?.amigo) texto('Amigo do SATED', X - 2, yi + 70, `800 54px ${F}`, '#fff');
-  else { texto(String(drt?.numero || '—'), X - 3, yi + 78, `800 70px ${F}`, AMARELO4); const wn = c.measureText(String(drt?.numero || '—')).width; if (drt?.tipo) texto(drt.tipo, X + wn + 16, yi + 76, `600 32px ${F}`, '#fff'); }
-  const X2 = X + Math.round(LARG / 2) + 10;
-  rot(sit?.temporaria ? 'SITUAÇÃO' : 'VÁLIDO ATÉ', X2, yi);
-  if (sit?.temporaria) { texto('Temporária', X2 - 2, yi + 66, `800 52px ${F}`, AMARELO4); texto('aguardando confirmação', X2, yi + 104, `500 26px ${F}`, LILAS); }
-  else texto(mesAno(sit?.valido_ate), X2 - 3, yi + 78, `800 70px ${F}`, AMARELO4);
-
-  // rodapé amarelo
-  c.fillStyle = AMARELO; c.fillRect(0, H - RODAPE, W, RODAPE);
-  texto(`Matrícula ${p.id}`, M, H - RODAPE / 2 + 12, `800 34px ${F}`, ROXO9);
-  texto('Confira a validade pelo QR code', DIR, H - RODAPE / 2 + 10, `600 28px ${F}`, ROXO8, 'right');
+  // validade em destaque, no canto de baixo à direita
+  if (sit?.temporaria) {
+    texto('SITUAÇÃO', DIR, BASE - 118, `700 26px ${F}`, LILAS, 'right', 5);
+    texto('Temporária', DIR + 3, BASE - 40, `800 78px ${F}`, AMARELO4, 'right');
+    texto('aguardando confirmação', DIR, BASE - 2, `500 26px ${F}`, LILAS, 'right');
+  } else {
+    texto('VÁLIDO ATÉ', DIR, BASE - 104, `700 26px ${F}`, LILAS, 'right', 5);
+    texto(mesAno(sit?.valido_ate), DIR + 5, BASE - 2, `800 116px ${F}`, AMARELO4, 'right');
+  }
   return { cv, qr: { x: bx, y: by, l: bq }, url, W, H };
 }
 async function carteirinhaCelularPDF(p, sit, drt, foto) {
   if (!window.jspdf) await carregarScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js');
   const d = await desenharCarteirinha(p, sit, drt, foto);
-  const LP = 96, AP = LP * d.H / d.W, k = LP / d.W;
+  const LP = 100, AP = LP * d.H / d.W, k = LP / d.W;
   const doc = new window.jspdf.jsPDF({ unit: 'mm', format: [AP, LP], orientation: 'landscape' });
-  doc.addImage(d.cv.toDataURL('image/jpeg', 0.93), 'JPEG', 0, 0, LP, AP);
+  const br = document.createElement('canvas'); br.width = d.W; br.height = d.H; // no PDF, os cantos ficam sobre fundo branco
+  const cb = br.getContext('2d'); cb.fillStyle = '#fff'; cb.fillRect(0, 0, d.W, d.H); cb.drawImage(d.cv, 0, 0);
+  doc.addImage(br.toDataURL('image/jpeg', 0.93), 'JPEG', 0, 0, LP, AP);
   doc.link(d.qr.x * k, d.qr.y * k, d.qr.l * k, d.qr.l * k, { url: d.url });
   return { doc, nome: `carteirinha-sated-${(drt?.numero || p.id)}.pdf` };
 }
@@ -781,7 +784,7 @@ async function carteirinhaCelularPDF(p, sit, drt, foto) {
 async function carteirinhaTelaCheia(p, sit, drt, foto) {
   const d = await desenharCarteirinha(p, sit, drt, foto);
   const fundo = document.createElement('div'); fundo.className = 'telacheia';
-  fundo.innerHTML = `<img alt="Carteirinha SATED/PR" src="${d.cv.toDataURL('image/jpeg', 0.93)}"><span>Toque para fechar</span>`;
+  fundo.innerHTML = `<img alt="Carteirinha SATED/PR" src="${d.cv.toDataURL('image/png')}"><span>Toque para fechar</span>`;
   const ajustar = () => { const em_pe = innerHeight > innerWidth, im = fundo.querySelector('img');
     const larg = em_pe ? Math.min(innerHeight * 0.96, innerWidth * 0.96 * d.W / d.H) : Math.min(innerWidth * 0.96, innerHeight * 0.92 * d.W / d.H);
     im.style.width = larg + 'px'; im.style.transform = `translate(-50%, -50%)${em_pe ? ' rotate(90deg)' : ''}`; };
