@@ -818,7 +818,7 @@ async function telaDiretoria() {
   if (!ehEquipe()) return render(msg('erro', 'Acesso restrito à equipe.'));
   const [{ data: R, error }, { data: lista, error: e2 }, { data: intc }] = await Promise.all([
     sb.rpc('resumo_diretoria'),
-    sb.rpc('lista_diretoria_ativos'),
+    sb.rpc('lista_diretoria_ativos_v2'),
     sb.from('interesse_carteirinha').select('quanto_pagaria, topa_anuidade'),
   ]);
   if (error || e2) return render(erro(error || e2));
@@ -848,13 +848,13 @@ async function telaDiretoria() {
     <div class="filtros">
       <div class="chips" id="ld_f">${[['todos', 'Todos'], ['vota', 'Aptos a votar'], ['naovota', 'Não votam'], ['emdia', 'Em dia'], ['inad', 'Inadimplentes']].map(([k, t]) => `<button type="button" class="chip${k === 'todos' ? ' on' : ''}" data-f="${k}">${t}</button>`).join('')}</div>
       <div class="linha">
-        <div><label for="ld_q">Buscar por nome</label><input id="ld_q" type="search" placeholder="Nome ou nome artístico"></div>
+        <div><label for="ld_q">Buscar</label><input id="ld_q" type="search" placeholder="Nome, nome artístico ou DRT"></div>
         <div><label for="ld_d">Situação na data</label><select id="ld_d"><option value="${hoje()}">Hoje (${dataBR(hoje())})</option>${C.assembleia && C.assembleia > hoje() ? `<option value="${C.assembleia}">Dia da assembleia (${dataBR(C.assembleia)})</option>` : ''}</select></div>
       </div>
       <div class="linha" style="align-items:center"><div id="ld_n" class="suave"></div>
         ${S.papel === 'admin' ? '<div style="text-align:right"><button class="btn ok" id="ld_pdf" style="margin-top:0">Exportar PDF desta lista</button></div>' : ''}</div>
     </div>
-    <table><thead><tr><th>Nome</th><th>Nome artístico</th><th>Situação</th><th>Válido até</th><th>Vota</th></tr></thead><tbody id="ld_t"></tbody></table>
+    <table><thead><tr><th>Nome</th><th>Nome artístico</th><th>DRT e função</th><th>Situação</th><th>Válido até</th><th>Vota</th></tr></thead><tbody id="ld_t"></tbody></table>
     <p class="suave">Vota quem está em dia na data escolhida e tem DRT. Quem vence antes da assembleia precisa renovar para votar.</p>
   </div>`);
 
@@ -864,13 +864,13 @@ async function telaDiretoria() {
   const emDiaEm = (r) => r.situacao === 'Em dia' && r.valido_ate && String(r.valido_ate).slice(0, 10) >= F.d;
   const votaEm = (r) => r.vota && emDiaEm(r);
   const filtrar = () => ass.filter((r) => (F.f === 'todos' || (F.f === 'vota' && votaEm(r)) || (F.f === 'naovota' && !votaEm(r)) || (F.f === 'emdia' && emDiaEm(r)) || (F.f === 'inad' && !emDiaEm(r)))
-    && (!F.q || semAcento(r.nome + ' ' + (r.nome_artistico || '')).includes(semAcento(F.q))));
+    && (!F.q || semAcento(r.nome + ' ' + (r.nome_artistico || '') + ' ' + (r.drt || '')).includes(semAcento(F.q))));
   const sitEm = (r) => (emDiaEm(r) ? 'Em dia' : 'Inadimplente');
   const desenharLista = () => {
     const L = filtrar();
     document.getElementById('ld_n').textContent = `${n(L.length)} ${L.length === 1 ? 'pessoa' : 'pessoas'} · ${TIT[F.f]} em ${dataBR(F.d)}`;
-    document.getElementById('ld_t').innerHTML = L.map((r) => `<tr><td>${esc(r.nome)}</td><td>${esc(r.nome_artistico || '')}</td><td>${selo(sitEm(r))}${[r.isento && 'isento', r.amigo && 'Amigo do SATED'].filter(Boolean).map((t) => ` <span class="suave">· ${t}</span>`).join('')}</td><td>${dataBR(r.valido_ate)}</td><td>${votaEm(r) ? 'Sim' : '<span class="suave">Não</span>'}</td></tr>`).join('')
-      || '<tr><td colspan="5" class="suave">Ninguém nesta seleção.</td></tr>';
+    document.getElementById('ld_t').innerHTML = L.map((r) => `<tr><td>${esc(r.nome)}</td><td>${esc(r.nome_artistico || '')}</td><td>${r.amigo ? '<span class="suave">Amigo do SATED</span>' : `<b>${esc(r.drt || '—')}</b>${r.funcoes ? `<div class="suave" style="font-size:13px">${esc(r.funcoes)}</div>` : ''}`}</td><td>${selo(sitEm(r))}${[r.isento && 'isento', r.amigo && 'Amigo do SATED'].filter(Boolean).map((t) => ` <span class="suave">· ${t}</span>`).join('')}</td><td>${dataBR(r.valido_ate)}</td><td>${votaEm(r) ? 'Sim' : '<span class="suave">Não</span>'}</td></tr>`).join('')
+      || '<tr><td colspan="6" class="suave">Ninguém nesta seleção.</td></tr>';
   };
   document.querySelectorAll('#ld_f .chip').forEach((c) => (c.onclick = () => {
     F.f = c.dataset.f; document.querySelectorAll('#ld_f .chip').forEach((x) => x.classList.toggle('on', x === c)); desenharLista();
@@ -889,8 +889,8 @@ async function telaDiretoria() {
 // PDF da lista (A4, sem CPF e sem contatos)
 async function pdfLista(L, o) {
   if (!window.jspdf) await carregarScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js');
-  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
-  const ME = 14, LARG = 210 - 2 * ME, COL = [ME, ME + 10, ME + 88, ME + 138, ME + 162], ALT = 6.4;
+  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'landscape' });
+  const ME = 14, LARG = 297 - 2 * ME, COL = [ME, ME + 10, ME + 82, ME + 127, ME + 157, ME + 223, ME + 247], ALT = 6.4;
   const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
   let y = 0, pag = 0;
   const cabecalho = () => {
@@ -902,23 +902,25 @@ async function pdfLista(L, o) {
     y += 19;
     doc.setFillColor(239, 231, 250); doc.rect(ME, y - 4.4, LARG, ALT, 'F');
     doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(79, 29, 135);
-    ['Nº', 'NOME', 'NOME ARTÍSTICO', 'VÁLIDO ATÉ', 'VOTA'].forEach((t, i) => doc.text(t, COL[i] + 1.5, y));
+    ['Nº', 'NOME', 'NOME ARTÍSTICO', 'DRT', 'FUNÇÃO', 'VÁLIDO ATÉ', 'VOTA'].forEach((t, i) => doc.text(t, COL[i] + 1.5, y));
     y += ALT;
   };
   const corta = (t, larg) => { t = String(t || ''); if (doc.getTextWidth(t) <= larg) return t; while (t.length > 1 && doc.getTextWidth(t + '…') > larg) t = t.slice(0, -1); return t + '…'; };
   cabecalho();
   L.forEach((r, i) => {
-    if (y > 280) { doc.addPage(); cabecalho(); }
+    if (y > 192) { doc.addPage(); cabecalho(); }
     doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(34, 24, 58);
     doc.text(String(i + 1), COL[0] + 1.5, y);
-    doc.text(corta(r.nome, 75), COL[1] + 1.5, y);
-    doc.text(corta(r.nome_artistico, 47), COL[2] + 1.5, y);
-    doc.text(dataBR(r.valido_ate), COL[3] + 1.5, y);
-    doc.text(o.vota(r) ? 'Sim' : `Não${r.amigo ? ' (Amigo)' : o.sit(r) !== 'Em dia' ? ' (vencido)' : ' (sem DRT)'}`, COL[4] + 1.5, y);
+    doc.text(corta(r.nome, 69), COL[1] + 1.5, y);
+    doc.text(corta(r.nome_artistico, 42), COL[2] + 1.5, y);
+    doc.text(corta(r.amigo ? '—' : r.drt || '—', 27), COL[3] + 1.5, y);
+    doc.text(corta(r.amigo ? 'Amigo do SATED' : r.funcoes, 63), COL[4] + 1.5, y);
+    doc.text(dataBR(r.valido_ate), COL[5] + 1.5, y);
+    doc.text(o.vota(r) ? 'Sim' : `Não${r.amigo ? ' (Amigo)' : o.sit(r) !== 'Em dia' ? ' (vencido)' : ' (sem DRT)'}`, COL[6] + 1.5, y);
     doc.setDrawColor(230, 222, 243); doc.setLineWidth(0.15); doc.line(ME, y + 2, ME + LARG, y + 2);
     y += ALT;
   });
-  for (let k = 1; k <= pag; k++) { doc.setPage(k); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(120); doc.text(`Vota quem está em dia na data indicada e tem DRT. Sem CPF e sem contatos. Página ${k} de ${pag}`, ME, 291); }
+  for (let k = 1; k <= pag; k++) { doc.setPage(k); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(120); doc.text(`Vota quem está em dia na data indicada e tem DRT. Sem CPF e sem contatos. Página ${k} de ${pag}`, ME, 203); }
   doc.save(`sated-${o.titulo.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-')}-${o.data}.pdf`);
 }
 
