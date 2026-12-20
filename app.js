@@ -74,7 +74,7 @@ function seletorPlano(box, o) {
   const desenhar = () => {
     const x = id() && prod(id());
     box.innerHTML = `<div class="produtos">${[['mensal', 'Mensalidade', '30 dias de associação', 29.90], ['anual', 'Anuidade', '365 dias de associação', 299.90]].map(([k, nome, desc, v]) => `<button type="button" class="produto escolha${per === k ? ' indicado' : ''}" data-per="${k}" aria-pressed="${per === k}">
-        ${k === 'anual' ? '<span class="tag">Indicado para você</span>' : ''}
+        ${k === 'anual' ? '<span class="tag">Mais econômica</span>' : ''}
         <div class="pnome">${nome}</div><div class="suave">${desc}</div><div class="preco">${moeda(v)}</div></button>`).join('')}</div>
       ${podeAuto ? `<label class="opcao auto"><input type="checkbox" id="sp_auto"${auto ? ' checked' : ''}> <span><b>Renovar automaticamente no cartão de crédito</b><br><span class="suave">Cobrança pelo PagBank a cada ${per === 'anual' ? 'ano' : 'mês'}, sem precisar lembrar. Dá para cancelar quando quiser.${o.taxa ? ` Até ${dataBR(C.isencaoRecorrenciaAte)}, quem volta pela renovação automática não paga a taxa de reassociação.` : ''}</span></span></label>` : ''}
       ${x ? `<div class="resumo-plano">${x.linhas.map(([n, v]) => `<div><span>${esc(n)}${x.recorrente ? ' automática' : ''}</span><b>${moeda(v)}</b></div>`).join('')}${x.linhas.length > 1 ? `<div class="total"><span>Total</span><b>${moeda(x.valor)}</b></div>` : ''}
@@ -867,6 +867,7 @@ function tabelaPagamentos(pags, comPessoa) {
 async function telaEquipe() {
   if (!podeVerTodos()) return render(msg('erro', 'Acesso restrito à secretaria e à tesouraria.'));
   render(`<h1>Pessoas</h1>
+  ${ehTesouraria() ? '<p><a class="btn sec" href="#/novo">+ Novo cadastro</a></p>' : ''}
   <div class="cartao"><form id="fb" class="linha">
     <div style="flex:3"><label>Buscar por nome, nome artístico, CPF, e-mail ou matrícula</label><input id="q" autofocus></div>
     <div style="flex:0 0 auto;align-self:flex-end"><button class="btn" type="submit">Buscar</button></div></form></div>
@@ -958,8 +959,18 @@ async function telaPessoa(id) {
   if (fp) fp.onsubmit = async (e) => {
     e.preventDefault();
     const btn = fp.querySelector('button'); btn.disabled = true;
+    const rp = document.getElementById('rp');
+    const lc = v('pl').toUpperCase();
+    if (lc) {
+      const { data: jl } = await sb.from('pagamentos').select('id,pessoa_id,status').eq('lc', lc).neq('status', 'recusado');
+      if (jl && jl.length) { rp.innerHTML = msg('erro', `O lançamento ${lc} já está no sistema (pagamento ${jl[0].id}, ${jl[0].pessoa_id}, ${jl[0].status}). Não registre de novo.`); btn.disabled = false; return; }
+    }
+    if (!fp.dataset.confirmaRepetido) {
+      const { data: jr } = await sb.from('pagamentos').select('id,status,lc').eq('pessoa_id', id).eq('data', v('pd')).eq('valor', v('pv')).neq('status', 'recusado');
+      if (jr && jr.length) { fp.dataset.confirmaRepetido = '1'; rp.innerHTML = msg('erro', `Já existe pagamento desta pessoa com a mesma data e valor (pagamento ${jr[0].id}${jr[0].lc ? ', ' + jr[0].lc : ''}, ${jr[0].status}). Se for mesmo outro pagamento, clique de novo em Registrar.`); btn.disabled = false; return; }
+    }
     const { error } = await sb.from('pagamentos').insert({
-      pessoa_id: id, tipo: v('pt'), qtd: +v('pq') || 1, data: v('pd'), valor: v('pv'), lc: v('pl') || null, fonte: v('pf') || null,
+      pessoa_id: id, tipo: v('pt'), qtd: +v('pq') || 1, data: v('pd'), valor: v('pv'), lc: lc || null, fonte: v('pf') || null,
       observacao: v('po') || null, status: 'confirmado', confirmado_em: new Date().toISOString(), confirmado_por: S.user.id,
     });
     if (error) { document.getElementById('rp').innerHTML = erro(error); btn.disabled = false; return; }
@@ -967,6 +978,52 @@ async function telaPessoa(id) {
   };
 }
 const v = (id) => document.getElementById(id).value.trim();
+
+async function telaNovoCadastro() {
+  if (!ehTesouraria()) return render(msg('erro', 'Acesso restrito à tesouraria.'));
+  render(`<h1>Novo cadastro</h1>
+  <p class="suave">Para quem se associa no balcão ou chega por outro caminho. Antes de criar, o sistema procura o CPF e o e-mail para não duplicar. A situação só muda quando houver pagamento confirmado ou isenção.</p>
+  <div class="cartao"><form id="fn">
+    <label>Nome completo *</label><input id="n_nome" required>
+    <div class="linha"><div><label>Nome artístico</label><input id="n_art"></div><div><label>Nome social</label><input id="n_soc"></div></div>
+    <div class="linha"><div><label>CPF *</label><input id="n_cpf" inputmode="numeric" placeholder="000.000.000-00" required></div>
+      <div><label>Celular com DDD</label><input id="n_cel" inputmode="tel"></div></div>
+    <label>E-mail (é o login da carteirinha)</label><input id="n_email" type="email">
+    <div class="linha"><div style="flex:3"><label>Cidade</label><input id="n_cid"></div>
+      <div style="flex:1"><label>UF</label><select id="n_uf">${UFS.map((u) => `<option${u === 'PR' ? ' selected' : ''}>${u}</option>`).join('')}</select></div></div>
+    <label>Como chegou (origem)</label><input id="n_orig" value="Cadastro no balcão (app)">
+    <button class="btn" type="submit">Criar cadastro</button></form><div id="rn"></div></div>`);
+  const mascCpf = (x) => x.replace(/\D/g, '').slice(0, 11).replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2');
+  document.getElementById('n_cpf').oninput = (e) => (e.target.value = mascCpf(e.target.value));
+  const out = document.getElementById('rn');
+  document.getElementById('fn').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button'); btn.disabled = true;
+    const fim = (html) => { out.innerHTML = html; btn.disabled = false; };
+    const nome = v('n_nome'), cpf = mascCpf(v('n_cpf')), email = v('n_email').toLowerCase();
+    if (nome.split(/\s+/).length < 2) return fim(msg('erro', 'Escreva o nome completo.'));
+    if (!cpfValido(cpf)) return fim(msg('erro', 'CPF inválido.'));
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fim(msg('erro', 'E-mail inválido.'));
+    const { data: ja } = await sb.from('pessoas').select('id,nome').eq('cpf', cpf).limit(1);
+    if (ja && ja.length) return fim(msg('info', `Já existe cadastro com este CPF: ${ja[0].id} · ${ja[0].nome}. Use esse cadastro.`) + `<p><a class="btn sec" href="#/pessoa/${esc(ja[0].id)}">Abrir ${esc(ja[0].id)}</a></p>`);
+    let emailLivre = true;
+    if (email) {
+      const { data: je } = await sb.from('pessoas').select('id,nome').or(`email.ilike.${email},email_alternativo.ilike.${email}`).limit(1);
+      if (je && je.length) emailLivre = false;
+    }
+    const { data: ult, error: eu } = await sb.from('pessoas').select('id').like('id', 'P%').order('id', { ascending: false }).limit(1);
+    if (eu) return fim(erro(eu));
+    const pid = 'P' + String(parseInt((ult[0]?.id || 'P0').slice(1), 10) + 1).padStart(5, '0');
+    const { error } = await sb.from('pessoas').insert({
+      id: pid, nome, nome_artistico: v('n_art') || null, nome_social: v('n_soc') || null, cpf,
+      email: email && emailLivre ? email : null, celular: v('n_cel') || null, cidade: v('n_cid') || null, uf: v('n_uf') || null,
+      ids_origem: v('n_orig') || 'Cadastro no balcão (app)',
+      alertas: email && !emailLivre ? `E-mail informado no balcão já usado em outro cadastro: ${email}` : null,
+    });
+    if (error) return fim(erro(error));
+    location.hash = '#/pessoa/' + pid;
+  };
+}
 
 async function telaPagamentos() {
   if (!ehTesouraria()) return render(msg('erro', 'Acesso restrito à tesouraria.'));
@@ -1152,7 +1209,7 @@ const TERMOS_HTML = `
   <p><b>Para que usamos:</b> registrar e manter sua associação, conferir pagamentos, emitir a carteirinha, conferir o seu registro profissional (DRT) e falar com você sobre a associação.</p>
   <p><b>Quem vê:</b> a secretaria e a tesouraria do sindicato. A diretoria vê só nome, cidade e situação, sem CPF e sem contatos. Quem ler o QR code da sua carteirinha vê só nome, DRT mostrado, funções e situação. Não vendemos nem repassamos seus dados.</p>
   <p><b>Seus direitos:</b> você pode pedir para ver, corrigir ou apagar seus dados, e pode deixar de receber comunicados a qualquer momento, pelo e-mail secretaria@satedpr.org.br.</p>
-  <p><b>Associação:</b> a associação vale pelo período pago (mensalidade: 30 dias; anuidade: 365 dias) e começa a contar quando o pagamento é confirmado pela tesouraria. Só vota nas assembleias quem está em dia e tem DRT.</p>`;
+  <p><b>Associação:</b> a associação vale pelo período pago (mensalidade: 30 dias; anuidade: 365 dias) e conta a partir da data do pagamento, depois que a tesouraria confirma que ele entrou. Só vota nas assembleias quem está em dia e tem DRT.</p>`;
 
 function telaAssociese() {
   montarNav();
@@ -1302,6 +1359,9 @@ async function telaInscricoes() {
   const cpfs = [...new Set(novas.map((r) => r.cpf))];
   const { data: ja } = cpfs.length ? await sb.from('pessoas').select('id,nome,cpf').in('cpf', cpfs) : { data: [] };
   const porCpf = Object.fromEntries((ja || []).map((p) => [p.cpf, p]));
+  const { data: sits } = (ja || []).length ? await sb.from('situacao_associado').select('pessoa_id,situacao,valido_ate').in('pessoa_id', ja.map((p) => p.id)) : { data: [] };
+  const sitDe = Object.fromEntries((sits || []).map((x) => [x.pessoa_id, x]));
+  const avisoSit = (pid) => { const x = sitDe[pid]; if (!x) return ''; const v = x.valido_ate ? ` (validade ${dataBR(x.valido_ate)})` : ''; if (x.situacao === 'Inativo') return ` Situação atual: Inativo${v}. Pela regra, volta pagando a reassociação (R$ 60) junto com a mensalidade ou anuidade: confira se a taxa foi paga antes de confirmar.`; if (x.situacao === 'Inadimplente') return ` Situação atual: Inadimplente${v}. Volta pagando só a mensalidade ou anuidade.`; return ` Situação atual: ${x.situacao}${v}.`; };
   const { data: infs } = novas.length ? await sb.from('pagamento_informado').select('*').in('inscricao_id', novas.map((r) => r.id)) : { data: [] };
   const infDe = Object.fromEntries((infs || []).map((x) => [x.inscricao_id, x]));
   const infHTML = (x) => (x ? msg('ok', `Pagamento avisado: ${PRODUTOS.find((y) => y.id === x.produto)?.nome || x.produto} · ${moeda(x.valor)} · ${x.forma === 'pix' ? 'Pix' : 'PagBank'} · pago em ${dataBR(x.data)}${x.quem_pagou === 'outra' ? ` · pago por ${x.pagador_nome}` : ''}. Já tem carteirinha temporária.`)
@@ -1322,7 +1382,7 @@ async function telaInscricoes() {
       <div><div class="suave">Plano escolhido</div>${esc(plano(r.plano))} · Pix com identificação INSC${r.id}</div>
       <div><div class="suave">Comunicados</div>${r.aceita_comunicacoes ? 'aceita' : 'não aceita'}</div></div>
     <div style="margin-top:8px">${infHTML(infDe[r.id])}</div>
-    ${porCpf[r.cpf] ? msg('info', `Já existe cadastro com este CPF: ${porCpf[r.cpf].id} · ${porCpf[r.cpf].nome}. Ao aprovar, a ficha é ligada a ele (os dados atuais não são trocados).`) : ''}
+    ${porCpf[r.cpf] ? msg('info', `Já existe cadastro com este CPF: ${porCpf[r.cpf].id} · ${porCpf[r.cpf].nome}. Ao aprovar, a ficha é ligada a ele (os dados atuais não são trocados).${avisoSit(porCpf[r.cpf].id)}`) : ''}
     ${ehTesouraria() ? `<div class="drtacoes" style="margin-top:10px"><button class="btn ok aprovar">Aprovar</button>
       <button class="btn sec recusar">Recusar</button><button class="btn sec duplicada">Marcar como duplicada</button></div>` : ''}
     <div class="r"></div></div>`).join('')}
@@ -1458,6 +1518,7 @@ async function rotear() {
     if (h === '/minha') return telaMinha();
     if (h === '/equipe') return telaEquipe();
     if (h.startsWith('/pessoa/')) return telaPessoa(decodeURIComponent(h.slice(8)));
+    if (h === '/novo') return telaNovoCadastro();
     if (h === '/pagamentos') return telaPagamentos();
     if (h === '/drt') return telaDrt();
     if (h === '/inscricoes') return telaInscricoes();
