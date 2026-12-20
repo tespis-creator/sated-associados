@@ -74,7 +74,7 @@ function seletorPlano(box, o) {
   const desenhar = () => {
     const x = id() && prod(id());
     box.innerHTML = `<div class="produtos">${[['mensal', 'Mensalidade', '30 dias de associação', 29.90], ['anual', 'Anuidade', '365 dias de associação', 299.90]].map(([k, nome, desc, v]) => `<button type="button" class="produto escolha${per === k ? ' indicado' : ''}" data-per="${k}" aria-pressed="${per === k}">
-        ${k === 'anual' ? '<span class="tag">Indicado para você</span>' : ''}
+        ${k === 'anual' ? '<span class="tag">Mais econômica</span>' : ''}
         <div class="pnome">${nome}</div><div class="suave">${desc}</div><div class="preco">${moeda(v)}</div></button>`).join('')}</div>
       ${podeAuto ? `<label class="opcao auto"><input type="checkbox" id="sp_auto"${auto ? ' checked' : ''}> <span><b>Renovar automaticamente no cartão de crédito</b><br><span class="suave">Cobrança pelo PagBank a cada ${per === 'anual' ? 'ano' : 'mês'}, sem precisar lembrar. Dá para cancelar quando quiser.${o.taxa ? ` Até ${dataBR(C.isencaoRecorrenciaAte)}, quem volta pela renovação automática não paga a taxa de reassociação.` : ''}</span></span></label>` : ''}
       ${x ? `<div class="resumo-plano">${x.linhas.map(([n, v]) => `<div><span>${esc(n)}${x.recorrente ? ' automática' : ''}</span><b>${moeda(v)}</b></div>`).join('')}${x.linhas.length > 1 ? `<div class="total"><span>Total</span><b>${moeda(x.valor)}</b></div>` : ''}
@@ -1152,7 +1152,7 @@ const TERMOS_HTML = `
   <p><b>Para que usamos:</b> registrar e manter sua associação, conferir pagamentos, emitir a carteirinha, conferir o seu registro profissional (DRT) e falar com você sobre a associação.</p>
   <p><b>Quem vê:</b> a secretaria e a tesouraria do sindicato. A diretoria vê só nome, cidade e situação, sem CPF e sem contatos. Quem ler o QR code da sua carteirinha vê só nome, DRT mostrado, funções e situação. Não vendemos nem repassamos seus dados.</p>
   <p><b>Seus direitos:</b> você pode pedir para ver, corrigir ou apagar seus dados, e pode deixar de receber comunicados a qualquer momento, pelo e-mail secretaria@satedpr.org.br.</p>
-  <p><b>Associação:</b> a associação vale pelo período pago (mensalidade: 30 dias; anuidade: 365 dias) e começa a contar quando o pagamento é confirmado pela tesouraria. Só vota nas assembleias quem está em dia e tem DRT.</p>`;
+  <p><b>Associação:</b> a associação vale pelo período pago (mensalidade: 30 dias; anuidade: 365 dias) e conta a partir da data do pagamento, depois que a tesouraria confirma que ele entrou. Só vota nas assembleias quem está em dia e tem DRT.</p>`;
 
 function telaAssociese() {
   montarNav();
@@ -1302,6 +1302,9 @@ async function telaInscricoes() {
   const cpfs = [...new Set(novas.map((r) => r.cpf))];
   const { data: ja } = cpfs.length ? await sb.from('pessoas').select('id,nome,cpf').in('cpf', cpfs) : { data: [] };
   const porCpf = Object.fromEntries((ja || []).map((p) => [p.cpf, p]));
+  const { data: sits } = (ja || []).length ? await sb.from('situacao_associado').select('pessoa_id,situacao,valido_ate').in('pessoa_id', ja.map((p) => p.id)) : { data: [] };
+  const sitDe = Object.fromEntries((sits || []).map((x) => [x.pessoa_id, x]));
+  const avisoSit = (pid) => { const x = sitDe[pid]; if (!x) return ''; const v = x.valido_ate ? ` (validade ${dataBR(x.valido_ate)})` : ''; if (x.situacao === 'Inativo') return ` Situação atual: Inativo${v}. Pela regra, volta pagando a reassociação (R$ 60) junto com a mensalidade ou anuidade: confira se a taxa foi paga antes de confirmar.`; if (x.situacao === 'Inadimplente') return ` Situação atual: Inadimplente${v}. Volta pagando só a mensalidade ou anuidade.`; return ` Situação atual: ${x.situacao}${v}.`; };
   const { data: infs } = novas.length ? await sb.from('pagamento_informado').select('*').in('inscricao_id', novas.map((r) => r.id)) : { data: [] };
   const infDe = Object.fromEntries((infs || []).map((x) => [x.inscricao_id, x]));
   const infHTML = (x) => (x ? msg('ok', `Pagamento avisado: ${PRODUTOS.find((y) => y.id === x.produto)?.nome || x.produto} · ${moeda(x.valor)} · ${x.forma === 'pix' ? 'Pix' : 'PagBank'} · pago em ${dataBR(x.data)}${x.quem_pagou === 'outra' ? ` · pago por ${x.pagador_nome}` : ''}. Já tem carteirinha temporária.`)
@@ -1322,7 +1325,7 @@ async function telaInscricoes() {
       <div><div class="suave">Plano escolhido</div>${esc(plano(r.plano))} · Pix com identificação INSC${r.id}</div>
       <div><div class="suave">Comunicados</div>${r.aceita_comunicacoes ? 'aceita' : 'não aceita'}</div></div>
     <div style="margin-top:8px">${infHTML(infDe[r.id])}</div>
-    ${porCpf[r.cpf] ? msg('info', `Já existe cadastro com este CPF: ${porCpf[r.cpf].id} · ${porCpf[r.cpf].nome}. Ao aprovar, a ficha é ligada a ele (os dados atuais não são trocados).`) : ''}
+    ${porCpf[r.cpf] ? msg('info', `Já existe cadastro com este CPF: ${porCpf[r.cpf].id} · ${porCpf[r.cpf].nome}. Ao aprovar, a ficha é ligada a ele (os dados atuais não são trocados).${avisoSit(porCpf[r.cpf].id)}`) : ''}
     ${ehTesouraria() ? `<div class="drtacoes" style="margin-top:10px"><button class="btn ok aprovar">Aprovar</button>
       <button class="btn sec recusar">Recusar</button><button class="btn sec duplicada">Marcar como duplicada</button></div>` : ''}
     <div class="r"></div></div>`).join('')}
