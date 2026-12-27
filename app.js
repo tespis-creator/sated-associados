@@ -1211,6 +1211,12 @@ const TERMOS_HTML = `
   <p><b>Seus direitos:</b> você pode pedir para ver, corrigir ou apagar seus dados, e pode deixar de receber comunicados a qualquer momento, pelo e-mail secretaria@satedpr.org.br.</p>
   <p><b>Associação:</b> a associação vale pelo período pago (mensalidade: 30 dias; anuidade: 365 dias) e conta a partir da data do pagamento, depois que a tesouraria confirma que ele entrou. Só vota nas assembleias quem está em dia e tem DRT.</p>`;
 
+// Resposta para CPF que já está em dia. Qualquer um pode digitar um CPF: não dizer nome, situação nem validade.
+const JA_ASSOCIADO_HTML = `<div class="msg info"><b>Você já é associado(a)?</b><br>
+  Não abrimos uma ficha nova para este CPF. Quem já é associado(a) não precisa se associar de novo: é só entrar com o seu e-mail para ver a carteirinha ou renovar.
+  <p><a class="btn" href="#/">Entrar no sistema</a></p>
+  Não sabe qual e-mail está no cadastro ou precisa de ajuda? Escreva para <a href="mailto:tesouraria@satedpr.org.br">tesouraria@satedpr.org.br</a>.</div>`;
+
 function telaAssociese() {
   montarNav();
   const tok = localStorage.getItem('sated_insc');
@@ -1306,6 +1312,7 @@ function telaAssociese() {
     out.innerHTML = '';
     const { data: novo, error } = await sb.rpc('nova_inscricao_v2', { d });
     btn.disabled = false;
+    if (error?.hint === 'ja_associado') return (out.innerHTML = JA_ASSOCIADO_HTML);
     if (error) return (out.innerHTML = msg('erro', error.message || String(error)));
     localStorage.setItem('sated_insc', novo.token);
     telaAssociseEnviada(novo.token);
@@ -1350,6 +1357,9 @@ async function telaAssociseEnviada(token) {
 }
 
 // ---------- fila de inscrições (equipe) ----------
+// Situação do cadastro no momento em que a ficha foi enviada (inscricoes.situacao_na_ficha)
+const ETIQUETA_FICHA = { Inativo: 'Reassociação', Inadimplente: 'Volta de inadimplente (sem taxa)', Falecido: 'Conferir: cadastro marcado como falecido' };
+const etiquetaFicha = (r) => (ETIQUETA_FICHA[r.situacao_na_ficha] ? `<span class="tag">${ETIQUETA_FICHA[r.situacao_na_ficha]}</span>` : '');
 const TEM_DRT = { sim: 'Tem DRT', em_andamento: 'DRT em andamento', nao: 'Sem DRT (Amigo do SATED)' };
 async function telaInscricoes() {
   if (!podeVerTodos()) return render(msg('erro', 'Acesso restrito à secretaria e à tesouraria.'));
@@ -1372,7 +1382,7 @@ async function telaInscricoes() {
   <p class="suave">Fichas enviadas pela página Associe-se. Ao aprovar, a pessoa entra na base (ou é ligada ao cadastro com o mesmo CPF) e o DRT informado vai para a tela Conferir DRT. A situação só muda quando a tesouraria confirmar o pagamento.</p>
   ${novas.length ? '' : msg('info', 'Nenhuma inscrição nova.')}
   ${novas.map((r) => `<div class="cartao" data-id="${r.id}">
-    <div class="linha"><div><b>${esc(r.nome)}</b>${r.nome_artistico ? ` <span class="suave">(${esc(r.nome_artistico)})</span>` : ''}${r.nome_social ? `<div class="suave">Nome social: ${esc(r.nome_social)}</div>` : ''}</div>
+    <div class="linha"><div><b>${esc(r.nome)}</b>${r.nome_artistico ? ` <span class="suave">(${esc(r.nome_artistico)})</span>` : ''}${r.nome_social ? `<div class="suave">Nome social: ${esc(r.nome_social)}</div>` : ''}${etiquetaFicha(r) ? `<div style="margin-top:6px">${etiquetaFicha(r)}</div>` : ''}</div>
       <div class="suave" style="text-align:right">Protocolo ${r.id} · ${dataBR(r.criado_em)}</div></div>
     <div class="linha" style="margin-top:8px">
       <div><div class="suave">CPF</div>${esc(r.cpf)}</div><div><div class="suave">E-mail</div>${esc(r.email)}</div>
