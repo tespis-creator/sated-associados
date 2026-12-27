@@ -334,7 +334,8 @@ async function telaMinha() {
     sb.rpc('estado_temporaria', { pid: p.id }),
     sb.from('v_pagamento_informado').select('*').eq('pessoa_id', p.id).eq('estado', 'aberto').order('criado_em', { ascending: false }).limit(1),
   ]);
-  const drtCart = (i) => (amigo ? { amigo: true } : drt?.[i]);
+  const drtOk = drtsConferidos(drt);
+  const drtCart = (i) => (amigo ? { amigo: true } : drtOk[i] || (drt?.length || pedDrt?.some((x) => x.status === 'aguardando') ? DRT_CONFERINDO : undefined));
   const emDia = sit?.situacao === 'Em dia';
   const temp = !emDia && est === 'temporaria';
   const bloq = !emDia && est === 'bloqueado';
@@ -359,8 +360,9 @@ async function telaMinha() {
   </div>`}
   ${temp ? msg('ok', 'Recebemos o aviso do seu pagamento. Você já tem uma carteirinha temporária, que vale até a tesouraria confirmar o crédito.') : ''}
   ${falta != null && falta <= 30 ? msg('info', `Sua associação vale até ${dataBR(sit.valido_ate)}. Renove até essa data para continuar com a carteirinha${C.assembleia && hoje() <= C.assembleia ? ' e o direito a voto' : ''}.`) + '<p style="text-align:center;margin-top:-4px"><button class="btn ok" id="irpagar" style="margin-top:0">Renovar agora</button></p>' : ''}
-  ${ativo && !amigo && drt?.length > 1 ? `<div style="text-align:center;margin-bottom:12px"><label for="seldrt">Qual DRT mostrar?</label>
-     <select id="seldrt" style="max-width:420px">${drt.map((d, i) => `<option value="${i}">${esc(d.numero || 'sem número')} · ${esc(d.tipo || '')} · ${esc((d.funcoes || '').slice(0, 50))}</option>`).join('')}</select></div>` : ''}
+  ${ativo && !amigo && !drtOk.length && drt?.length ? msg('info', 'Seu DRT está em conferência pela secretaria. O número aparece na carteirinha assim que for conferido.') : ''}
+  ${ativo && !amigo && drtOk.length > 1 ? `<div style="text-align:center;margin-bottom:12px"><label for="seldrt">Qual DRT mostrar?</label>
+     <select id="seldrt" style="max-width:420px">${drtOk.map((d, i) => `<option value="${i}">${esc(d.numero || 'sem número')} · ${esc(d.tipo || '')} · ${esc((d.funcoes || '').slice(0, 50))}</option>`).join('')}</select></div>` : ''}
   <div id="cart">${ativo ? carteirinhaHTML(p, sitCart, drtCart(0), { voto, foto }) : bloq ? msg('erro', 'Carteirinha suspensa até a conferência com a tesouraria.') : msg('info', 'A carteirinha digital fica disponível enquanto a associação estiver em dia. Pague abaixo e receba na hora uma carteirinha temporária.')}</div>
   ${temp ? `<p class="suave" style="text-align:center">${esc(AVISO_TEMP)}</p>` : ''}
   ${ativo ? '<div id="fotoctl" class="fotoctl"></div>' : ''}
@@ -538,6 +540,7 @@ async function telaDrt() {
       return error;
     };
     c.querySelector('button.ok').onclick = async () => {
+      if (!val('.n')) { c.querySelector('.r').innerHTML = msg('erro', 'Informe o número do DRT antes de marcar como conferido.'); return; }
       c.querySelectorAll('button').forEach((b) => (b.disabled = true));
       const reg = { numero: val('.n'), tipo: val('.t'), funcoes: val('.f'), data_emissao: val('.d'), validado: true };
       const nota = `conferido pela secretaria em ${dataBR(hoje())} (pedido ${g.id})`;
@@ -642,6 +645,9 @@ const CART = { W: 1712, H: 1080, F: '"Plus Jakarta Sans", system-ui, sans-serif'
   SIND: 'Sindicato dos Artistas e Técnicos em Espetáculos de Diversões do Paraná' };
 const urlCarteirinha = (p, drt) => `${location.origin}${location.pathname}#/v/${p.carteirinha_token}${drt?.id ? '/' + drt.id : ''}`;
 // palavra do verso: segue o DRT mostrado
+// A carteirinha só mostra DRT que a secretaria conferiu. O que a pessoa digitou e ainda não foi conferido nunca aparece.
+const DRT_CONFERINDO = { numero: 'em conferência' };
+const drtsConferidos = (lista) => (lista || []).filter((d) => d.validado && d.numero);
 const palavraVerso = (drt) => drt?.amigo ? 'AMIGO(A)' : drt?.tipo === 'Técnico' ? 'TÉCNICO(A)' : drt?.tipo === 'Artista' ? 'ARTISTA' : 'ASSOCIADO(A)';
 async function fontesCarteirinha() { await Promise.all(['500 30px', '600 30px', '700 30px', '800 30px'].map((f) => document.fonts.load(`${f} "Plus Jakarta Sans"`))).catch(() => {}); }
 function telaCart(quadrado) {
@@ -853,7 +859,7 @@ async function telaVerificarInscricao(q) {
   if (error) return render(erro(error));
   const r = data?.[0];
   if (!r) return render(`<div class="cartao">${msg('erro', 'Carteirinha não encontrada.')}</div>`);
-  render(quadroVerificacao({ ...r, tipo: r.drt ? tipoPorNumero(r.drt) : null, amigo: !r.drt }));
+  render(quadroVerificacao({ ...r, tipo: null, amigo: !r.drt }));
 }
 
 function tabelaPagamentos(pags, comPessoa) {
@@ -1209,7 +1215,8 @@ const TERMOS_HTML = `
   <p><b>Para que usamos:</b> registrar e manter sua associação, conferir pagamentos, emitir a carteirinha, conferir o seu registro profissional (DRT) e falar com você sobre a associação.</p>
   <p><b>Quem vê:</b> a secretaria e a tesouraria do sindicato. A diretoria vê só nome, cidade e situação, sem CPF e sem contatos. Quem ler o QR code da sua carteirinha vê só nome, DRT mostrado, funções e situação. Não vendemos nem repassamos seus dados.</p>
   <p><b>Seus direitos:</b> você pode pedir para ver, corrigir ou apagar seus dados, e pode deixar de receber comunicados a qualquer momento, pelo e-mail secretaria@satedpr.org.br.</p>
-  <p><b>Associação:</b> a associação vale pelo período pago (mensalidade: 30 dias; anuidade: 365 dias) e conta a partir da data do pagamento, depois que a tesouraria confirma que ele entrou. Só vota nas assembleias quem está em dia e tem DRT.</p>`;
+  <p><b>Associação:</b> a associação vale pelo período pago (mensalidade: 30 dias; anuidade: 365 dias) e conta a partir da data do pagamento, depois que a tesouraria confirma que ele entrou. Só vota nas assembleias quem está em dia e tem DRT.</p>
+  <p><b>Avisos por e-mail:</b> mandamos e-mails sobre a sua ficha, o seu pagamento e a sua carteirinha. Eles fazem parte do atendimento e não são propaganda.</p>`;
 
 // Resposta para CPF que já está em dia. Qualquer um pode digitar um CPF: não dizer nome, situação nem validade.
 const JA_ASSOCIADO_HTML = `<div class="msg info"><b>Você já é associado(a)?</b><br>
@@ -1225,7 +1232,7 @@ function telaAssociese() {
   render(`
   <div class="associe">
   <h1>Associe-se ao SATED/PR</h1>
-  <p class="suave">Preencha a ficha, escolha como quer pagar e pronto. A secretaria confere os dados e avisa quando sua carteirinha digital estiver liberada.</p>
+  <p class="suave">Preencha a ficha, escolha o plano e pague. Quando você avisar que pagou, a carteirinha temporária aparece na hora. Cada etapa é confirmada por e-mail.</p>
   <form id="fa" novalidate>
   <div class="cartao">
     <h2 style="margin-top:0">Seus dados</h2>
@@ -1245,24 +1252,31 @@ function telaAssociese() {
 
   <div class="cartao">
     <h2 style="margin-top:0">Registro profissional (DRT)</h2>
-    <p class="suave">O SATED/PR representa artistas e técnicos com registro profissional (DRT). Quem tem DRT e está em dia vota nas assembleias. Quem não tem DRT pode se associar como <b>Amigo do SATED</b>: paga o mesmo valor e tem os mesmos benefícios, menos o voto e a representação em causas trabalhistas.</p>
+    <p class="suave">DRT é o registro profissional de artista ou técnico no Ministério do Trabalho. <b>Não é obrigatório para se associar.</b></p>
     <div class="opcoes" role="radiogroup">
-      <label class="opcao"><input type="radio" name="a_drt" value="sim"> Tenho DRT</label>
+      <label class="opcao"><input type="radio" name="a_drt" value="sim"> Tenho DRT e sei o número</label>
+      <label class="opcao"><input type="radio" name="a_drt" value="nao_sei"> Tenho DRT, mas não sei o número</label>
       <label class="opcao"><input type="radio" name="a_drt" value="em_andamento"> Meu DRT está em andamento</label>
-      <label class="opcao"><input type="radio" name="a_drt" value="nao"> Não tenho DRT (Amigo do SATED)</label>
+      <label class="opcao"><input type="radio" name="a_drt" value="nao"> Não tenho DRT</label>
     </div>
+    <div id="a_drtpesq" class="drtform" hidden>
+      <label class="opcao"><input type="checkbox" id="a_pesq"> <span><b>Quero que o SATED/PR pesquise meu registro no Ministério do Trabalho</b> · ${moeda(C.pesquisaDrtValor)}<br>
+        <span class="suave">Serviço opcional, pago uma vez só e separado da associação. O pagamento por Pix aparece na próxima tela.</span></span></label>
+      <p class="suave">Sem a pesquisa, você se associa do mesmo jeito e informa o número quando encontrar.</p>
+    </div>
+    <div id="a_drtamigo" class="drtform" hidden><p class="suave" style="margin:0">Você entra como <b>Amigo do SATED</b>: paga o mesmo valor e tem os mesmos benefícios, menos o voto nas assembleias e a representação em causas trabalhistas. Se tirar o DRT depois, é só informar.</p></div>
     <div id="a_drtcampos" class="drtform" hidden>
       <div class="linha">
         <div><label for="a_drtn">Número do DRT *</label><input id="a_drtn" maxlength="20" placeholder="ex.: 35585"></div>
         <div><label for="a_drtd">Data de emissão</label><input id="a_drtd" type="date" max="${hoje()}"></div>
       </div>
       <label for="a_drtf">Função(ões)</label><input id="a_drtf" maxlength="300" placeholder="ex.: Ator, Iluminador">
-      <p class="suave">A secretaria confere o DRT antes de ele aparecer na carteirinha.</p>
+      <p class="suave">A secretaria confere o número antes de ele aparecer na carteirinha. Até lá, ela mostra "DRT em conferência".</p>
     </div>
   </div>
 
   <div class="cartao">
-    <h2 style="margin-top:0">Como quer pagar</h2>
+    <h2 style="margin-top:0">Escolha o plano</h2>
     <div id="a_sel"></div>
     <p class="suave">O pagamento é feito na próxima tela, pelo PagBank ou por Pix.</p>
   </div>
@@ -1284,7 +1298,9 @@ function telaAssociese() {
   const mascCel = (v) => { const d = v.replace(/\D/g, '').slice(0, 11); return d.length < 3 ? d : `(${d.slice(0, 2)}) ${d.length > 10 ? d.slice(2, 7) + '-' + d.slice(7) : d.slice(2, 6) + (d.length > 6 ? '-' + d.slice(6) : '')}`; };
   $('a_cpf').oninput = (e) => (e.target.value = mascCpf(e.target.value));
   $('a_cel').oninput = (e) => (e.target.value = mascCel(e.target.value));
-  document.querySelectorAll('input[name=a_drt]').forEach((r) => (r.onchange = () => { $('a_drtcampos').hidden = r.value !== 'sim' || !r.checked; }));
+  document.querySelectorAll('input[name=a_drt]').forEach((r) => (r.onchange = () => {
+    $('a_drtcampos').hidden = r.value !== 'sim'; $('a_drtpesq').hidden = r.value !== 'nao_sei'; $('a_drtamigo').hidden = r.value !== 'nao';
+  }));
   const planoEscolhido = seletorPlano($('a_sel'), { taxa: false, inicial: null });
 
   $('fa').onsubmit = async (e) => {
@@ -1294,7 +1310,8 @@ function telaAssociese() {
     const d = {
       nome: $('a_nome').value.trim(), nome_social: $('a_social').value.trim(), nome_artistico: $('a_art').value.trim(),
       cpf: $('a_cpf').value, celular: $('a_cel').value, email: $('a_email').value.trim(), cidade: $('a_cid').value.trim(), uf: $('a_uf').value,
-      tem_drt: drt, drt_numero: $('a_drtn').value.trim(), drt_funcoes: $('a_drtf').value.trim(), drt_data: $('a_drtd').value,
+      tem_drt: drt === 'nao_sei' ? 'sim' : drt, pesquisa_drt: drt === 'nao_sei' && $('a_pesq').checked,
+      ...(drt === 'sim' ? { drt_numero: $('a_drtn').value.trim(), drt_funcoes: $('a_drtf').value.trim(), drt_data: $('a_drtd').value } : {}),
       plano: planoEscolhido(), aceite_termos: $('a_aceite').checked, aceita_comunicacoes: $('a_com').checked,
     };
     const falta = [];
@@ -1303,8 +1320,8 @@ function telaAssociese() {
     if (d.celular.replace(/\D/g, '').length < 10) falta.push('celular com DDD');
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email)) falta.push('e-mail válido');
     if (d.cidade.length < 2) falta.push('cidade');
-    if (!drt) falta.push('se tem DRT');
-    if (drt === 'sim' && !d.drt_numero) falta.push('número do DRT');
+    if (!drt) falta.push('uma opção sobre o DRT (inclusive "Não tenho")');
+    if (drt === 'sim' && !d.drt_numero) falta.push('número do DRT (se não souber, marque "Tenho DRT, mas não sei o número")');
     if (!d.plano) falta.push('mensalidade ou anuidade');
     if (!d.aceite_termos) falta.push('aceite dos termos');
     if (falta.length) return (out.innerHTML = msg('erro', 'Falta preencher: ' + falta.join(', ') + '.'));
@@ -1324,9 +1341,9 @@ async function telaAssociseEnviada(token) {
   const { data: r, error } = await sb.rpc('minha_inscricao', { t: token });
   if (error) return render(erro(error));
   if (!r) { localStorage.removeItem('sated_insc'); return telaAssociese(); }
-  const novaFicha = `<p class="suave" style="margin-top:18px">Esta página fica salva neste aparelho. <a href="#/associe-se" id="outra">Fazer outra inscrição</a></p>`;
+  const novaFicha = `<p class="suave" style="margin-top:18px">Esta página fica salva neste aparelho. <a href="#/associe-se" id="outra">Fazer a ficha de outra pessoa</a></p>`;
   const ligarNova = () => { const a = document.getElementById('outra'); if (a) a.onclick = (e) => { e.preventDefault(); localStorage.removeItem('sated_insc'); telaAssociese(); }; };
-  const drt = r.tem_drt === 'sim' ? { numero: r.drt_numero, funcoes: r.drt_funcoes, tipo: tipoPorNumero(r.drt_numero) } : r.tem_drt === 'nao' ? { amigo: true } : { numero: 'em andamento' };
+  const drt = r.tem_drt === 'nao' ? { amigo: true } : r.tem_drt === 'sim' ? DRT_CONFERINDO : { numero: 'em andamento' };
   if (Number(r.informado) > 0) {
     const p = { nome: r.nome, nome_social: r.nome_social, nome_artistico: r.nome_artistico };
     const url = `${location.origin}${location.pathname}#/vi/${r.token_qr}`;
@@ -1338,16 +1355,17 @@ async function telaAssociseEnviada(token) {
          <p class="suave">${esc(AVISO_VOTO)}</p>`
       : r.estado === 'bloqueado' ? msg('erro', BLOQUEIO_TXT)
       : `${msg('ok', 'Seu pagamento foi confirmado.')}<p>Entre no sistema com o e-mail da sua ficha para ver sua carteirinha. <a class="btn" href="#/">Entrar</a></p>`;
-    render(`<div class="associe"><h1>Sua inscrição no SATED/PR</h1><div class="cartao">${corpo}</div>${novaFicha}</div>`);
+    render(`<div class="associe"><h1>Sua associação ao SATED/PR</h1><div class="cartao">${corpo}</div><div id="pesq"></div>${novaFicha}</div>`);
+    pesquisaDrt(document.getElementById('pesq'), r, token);
     return ligarNova();
   }
   render(`<div class="associe">
   <div class="cartao"><h1 style="margin-top:0">Ficha recebida!</h1>
     ${msg('ok', `Protocolo nº ${r.id}. Agora é só pagar.`)}
     <p>Assim que você avisar que pagou, sua carteirinha temporária é liberada aqui mesmo.</p></div>
-  <h2>Pagamento</h2>
-  <div id="fluxo"></div>${novaFicha}</div>`);
-  ligarNova();
+  <h2>Pagamento da associação</h2>
+  <div id="fluxo"></div><div id="pesq"></div>${novaFicha}</div>`);
+  ligarNova(); pesquisaDrt(document.getElementById('pesq'), r, token);
   fluxoPagamento(document.getElementById('fluxo'), {
     chave: 'insc' + r.id, produtos: PRODUTOS.filter((x) => PLANOS_NOVOS.includes(x.id)), indicados: [r.plano].filter(Boolean), inicial: r.plano,
     txid: 'INSC' + r.id, pasta: `inscricoes/${token}`,
@@ -1356,7 +1374,46 @@ async function telaAssociseEnviada(token) {
   });
 }
 
+// Pesquisa do DRT no Ministério do Trabalho: serviço à parte, pago por Pix e conferido pela equipe
+function pesquisaDrt(el, r, token) {
+  if (!el || !r.pesquisa_drt) return;
+  const titulo = '<h2>Pesquisa do DRT no Ministério do Trabalho</h2>';
+  if (r.pesquisa_drt !== 'pedida') {
+    el.innerHTML = `${titulo}<div class="cartao">${msg('ok', { avisada: 'Recebemos o aviso do pagamento da pesquisa. A equipe vai conferir.', paga: 'Pagamento da pesquisa confirmado. A equipe está procurando o seu registro.', concluida: 'Pesquisa concluída. A secretaria enviou a resposta para você.' }[r.pesquisa_drt] || '')}</div>`;
+    return;
+  }
+  const valor = Number(r.pesquisa_valor); const pix = pixPayload(C.pixChave, valor, 'PESQ' + r.id);
+  const q = qrcode(0, 'M'); q.addData(pix); q.make();
+  let comp = null;
+  el.innerHTML = `${titulo}<div class="cartao">
+    <p>Este pagamento é separado da associação: <b>${moeda(valor)}</b> por Pix, uma vez só. A pesquisa começa quando a equipe confirmar o pagamento, e a resposta chega pelo seu e-mail.</p>
+    <div class="pixcard"><div class="qrpix">${q.createSvgTag({ cellSize: 4, margin: 2, scalable: true })}</div><div>
+      <p class="suave">Leia o QR code no app do seu banco ou copie o código, que já vem com o valor.</p>
+      <textarea readonly rows="3">${esc(pix)}</textarea><button type="button" class="btn sec" id="pq_copia">Copiar código Pix</button></div></div>
+    <label>Comprovante (foto, imagem ou PDF) *</label><div id="pq_comp" class="anexo"></div>
+    <button type="button" class="btn ok" id="pq_paguei" style="margin-top:12px">Já paguei a pesquisa</button><div id="pq_r"></div></div>`;
+  const $ = (x) => el.querySelector(x);
+  $('#pq_copia').onclick = async () => { await navigator.clipboard.writeText(pix).catch(() => {}); $('#pq_copia').textContent = 'Copiado!'; };
+  campoAnexo($('#pq_comp'), { pasta: `inscricoes/${token}`, mudou: (c) => { comp = c; } });
+  $('#pq_paguei').onclick = async () => {
+    if (!comp) return ($('#pq_r').innerHTML = msg('erro', 'Envie o comprovante do Pix da pesquisa.'));
+    $('#pq_paguei').disabled = true;
+    const { error } = await sb.rpc('avisar_pesquisa_paga', { t: token, caminho: comp.path });
+    if (error) { $('#pq_paguei').disabled = false; return ($('#pq_r').innerHTML = msg('erro', error.message)); }
+    pesquisaDrt(el, { ...r, pesquisa_drt: 'avisada' }, token);
+  };
+}
+
 // ---------- fila de inscrições (equipe) ----------
+const PESQ = { pedida: 'aguardando pagamento', avisada: 'pagamento avisado, conferir', paga: 'paga, pesquisar', concluida: 'concluída' };
+function filaPesquisas(data) {
+  const l = data.filter((r) => r.pesquisa_drt && r.pesquisa_drt !== 'concluida' && !['recusada', 'duplicada'].includes(r.status));
+  if (!l.length) return '';
+  return `<h2>Pesquisas de DRT no Ministério do Trabalho</h2><div class="cartao">${l.map((r) => `<div class="drtlinha" data-pesq="${r.id}"><div><b>${esc(r.nome)}</b> <span class="suave">${esc(r.cpf)}</span>
+    <div class="suave">${esc(PESQ[r.pesquisa_drt] || r.pesquisa_drt)} · ${moeda(r.pesquisa_valor)} · Pix com identificação PESQ${r.id}</div><div class="rp"></div></div>
+    <div class="drtacoes">${r.pesquisa_comprovante ? `<button class="btn sec ver" data-path="${esc(r.pesquisa_comprovante)}">Ver comprovante</button>` : ''}
+    ${ehTesouraria() ? (r.pesquisa_drt === 'paga' ? '<button class="btn ok pq" data-para="concluida">Marcar como concluída</button>' : '<button class="btn ok pq" data-para="paga">Confirmar pagamento</button>') : ''}</div></div>`).join('')}</div>`;
+}
 // Situação do cadastro no momento em que a ficha foi enviada (inscricoes.situacao_na_ficha)
 const ETIQUETA_FICHA = { Inativo: 'Reassociação', Inadimplente: 'Volta de inadimplente (sem taxa)', Falecido: 'Conferir: cadastro marcado como falecido' };
 const etiquetaFicha = (r) => (ETIQUETA_FICHA[r.situacao_na_ficha] ? `<span class="tag">${ETIQUETA_FICHA[r.situacao_na_ficha]}</span>` : '');
@@ -1388,7 +1445,7 @@ async function telaInscricoes() {
       <div><div class="suave">CPF</div>${esc(r.cpf)}</div><div><div class="suave">E-mail</div>${esc(r.email)}</div>
       <div><div class="suave">Celular</div>${esc(r.celular)}</div><div><div class="suave">Cidade</div>${esc(r.cidade)}/${esc(r.uf)}</div></div>
     <div class="linha" style="margin-top:8px">
-      <div><div class="suave">DRT</div>${esc(TEM_DRT[r.tem_drt] || r.tem_drt)}${r.drt_numero ? ` · nº ${esc(r.drt_numero)}` : ''}${r.drt_funcoes ? ` · ${esc(r.drt_funcoes)}` : ''}${r.drt_data ? ` · ${dataBR(r.drt_data)}` : ''}</div>
+      <div><div class="suave">DRT</div>${esc(TEM_DRT[r.tem_drt] || r.tem_drt)}${r.drt_numero ? ` · nº ${esc(r.drt_numero)} <span class="suave">(digitado pela pessoa, conferir)</span>` : r.tem_drt === 'sim' ? ' · não sabe o número' : ''}${r.drt_funcoes ? ` · ${esc(r.drt_funcoes)}` : ''}${r.drt_data ? ` · ${dataBR(r.drt_data)}` : ''}</div>
       <div><div class="suave">Plano escolhido</div>${esc(plano(r.plano))} · Pix com identificação INSC${r.id}</div>
       <div><div class="suave">Comunicados</div>${r.aceita_comunicacoes ? 'aceita' : 'não aceita'}</div></div>
     <div style="margin-top:8px">${infHTML(infDe[r.id])}</div>
@@ -1396,6 +1453,7 @@ async function telaInscricoes() {
     ${ehTesouraria() ? `<div class="drtacoes" style="margin-top:10px"><button class="btn ok aprovar">Aprovar</button>
       <button class="btn sec recusar">Recusar</button><button class="btn sec duplicada">Marcar como duplicada</button></div>` : ''}
     <div class="r"></div></div>`).join('')}
+  ${filaPesquisas(data)}
   ${data.length > novas.length ? `<h2>Já resolvidas</h2><div class="cartao"><table><thead><tr><th>Protocolo</th><th>Nome</th><th>Situação</th><th>Cadastro</th><th>Data</th></tr></thead><tbody>
     ${data.filter((r) => r.status !== 'nova').map((r) => `<tr><td>${r.id}</td><td>${esc(r.nome)}</td><td>${esc(r.status)}</td>
       <td>${r.pessoa_id ? `<a href="#/pessoa/${esc(r.pessoa_id)}">${esc(r.pessoa_id)}</a>` : '—'}</td><td>${dataBR(r.resolvido_em || r.criado_em)}</td></tr>`).join('')}</tbody></table></div>` : ''}`);
@@ -1405,6 +1463,12 @@ async function telaInscricoes() {
     window.open(u.signedUrl, '_blank', 'noopener');
   }));
   if (!ehTesouraria()) return;
+  $app.querySelectorAll('button.pq').forEach((b) => (b.onclick = async () => {
+    b.disabled = true; const lin = b.closest('[data-pesq]');
+    const { error } = await sb.from('inscricoes').update({ pesquisa_drt: b.dataset.para }).eq('id', +lin.dataset.pesq);
+    if (error) { b.disabled = false; return (lin.querySelector('.rp').innerHTML = erro(error)); }
+    telaInscricoes();
+  }));
   document.querySelectorAll('.cartao[data-id]').forEach((el) => {
     const id = +el.dataset.id; const out = el.querySelector('.r');
     el.querySelector('.aprovar').onclick = async (ev) => {
